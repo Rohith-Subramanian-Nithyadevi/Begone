@@ -1,0 +1,244 @@
+//! `begone`: scan, explain, and move things to a holding area you can undo.
+//!
+//! Nothing in this program deletes files. `quarantine` moves one item that you
+//! name into the holding area after asking, and `restore` puts it back.
+
+use anyhow::{bail, Context, Result};
+use begone_core::analyze::{analyze, AnalyzeOptions};
+use begone_core::format::{human_bytes, parse_size, ymd};
+use begone_core::model::SystemSnapshot;
+use begone_core::quarantine::Quarantine;
+use clap::{Parser, Subcommand};
+use std::io::{self, Write};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+mod windows;
+
+#[derive(Parser)]
+#[command(
+    name = "begone",
+    version,
+    about = "Context-aware storage cleaner for Windows. Explains every finding; never deletes."
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Look for leftovers, caches and unused apps. Read-only.
+    Scan {
+        /// Also write the full report as JSON to this file.
+        #[arg(long)]
+        json: Option<PathBuf>,
+        /// How many findings to print.
+        #[arg(long, default_value_t = 25)]
+        top: usize,
+        /// Hide findings smaller than this (e.g. 50MB, 1GB).
+        #[arg(long, default_value = "10MB")]
+        min_size: String,
+        /// Days without changes before an unowned folder counts as a leftover.
+        #[arg(long, default_value_t = 90)]
+        stale_days: i64,
+        /// Days without a launch before an app counts as unused.
+        #[arg(long, default_value_t = 180)]
+        unused_days: i64,
+        /// Also list folders no app explains but something still writes to.
+        #[arg(long)]
+        all: bool,
+        /// Analyze a saved snapshot (see `collect`) instead of this machine.
+        #[arg(long)]
+        snapshot: Option<PathBuf>,
+    },
+    /// Save what Begone collected about this machine (apps, usage, folders) as JSON.
+    Collect {
+        #[arg(long, default_value = "begone-snapshot.json")]
+        out: PathBuf,
+    },
+    /// Move one folder or file to the holding area. Undo with `restore`.
+    Quarantine {
+        path: PathBuf,
+        /// Why you are moving it (kept in the holding area's list).
+        #[arg(long, default_value = "moved by user")]
+        reason: String,
+        /// Skip the confirmation question.
+        #[arg(long)]
+        yes: bool,
+        /// Extra folder that items may be moved out of (used with snapshots and tests).
+        #[arg(long = "allow-root")]
+        allow_roots: Vec<PathBuf>,
+    },
+    /// Put a held item back where it came from.
+    Restore { id: String },
+    /// List what is in the holding area.
+    Held,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `%LOCALAPPDATA%\Begone\Quarantine` on Windows; `BEGONE_HOME` overrides.
+fn holding_area() -> Result<Quarantine> {
+    let base = if let Some(h) = std::env::var_os("BEGONE_HOME") {
+        PathBuf::from(h)
+    } else if let Some(l) = std::env::var_os("LOCALAPPDATA") {
+        PathBuf::from(l).join("Begone")
+    } else if let Some(h) = std::env::var_os("HOME") {
+        PathBuf::from(h).join(".local/share/begone")
+    } else {
+        bail!("cannot find a place for the holding area; set BEGONE_HOME");
+    };
+    Ok(Quarantine::open(base.join("Quarantine"))?)
+}
+
+fn collect_snapshot() -> Result<SystemSnapshot> {
+    #[cfg(windows)]
+    {
+        Ok(windows::collect())
+    }
+    #[cfg(not(windows))]
+    {
+        bail!("scanning this machine needs Windows. On other systems, pass --snapshot with a file made by `begone collect` on Windows.")
+    }
+}
+
+fn default_roots() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    {
+        windows::default_roots()
+            .into_iter()
+            .map(|r| r.path)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+fn confirm(question: &str) -> Result<bool> {
+    print!("{question} [y/N] ");
+    io::stdout().flush()?;
+    let mut line = String::new();
+    io::stdin().read_line(&mut line)?;
+    Ok(matches!(line.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+fn main() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Scan {
+            json,
+            top,
+            min_size,
+            stale_days,
+            unused_days,
+            all,
+            snapshot,
+        } => {
+            let mut snap = match snapshot {
+                Some(p) => serde_json::from_slice(
+                    &std::fs::read(&p).with_context(|| format!("reading {}", p.display()))?,
+                )
+                .context("snapshot is not valid Begone JSON")?,
+                None => collect_snapshot()?,
+            };
+            if let Ok(q) = holding_area() {
+                snap.quarantined_originals = q
+                    .entries()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|e| e.original)
+                    .collect();
+            }
+            let mut opts = AnalyzeOptions::new(now());
+            opts.min_size =
+                parse_size(&min_size).context("--min-size should look like 50MB or 1GB")?;
+            opts.stale_days = stale_days;
+            opts.unused_app_days = unused_days;
+            opts.include_unknown = all;
+            let report = analyze(&snap, &opts);
+            print!("{}", report.render_text(top));
+            if let Some(p) = json {
+                std::fs::write(&p, serde_json::to_vec_pretty(&report)?)?;
+                println!("\nFull report written to {}", p.display());
+            }
+            println!("\nNothing was changed. To move an item to the holding area: begone quarantine \"<path>\"");
+        }
+        Command::Collect { out } => {
+            let snap = collect_snapshot()?;
+            std::fs::write(&out, serde_json::to_vec_pretty(&snap)?)?;
+            println!(
+                "Saved {} apps, {} usage records and {} folders to scan in {}",
+                snap.apps.len(),
+                snap.usage.len(),
+                snap.roots.len(),
+                out.display()
+            );
+        }
+        Command::Quarantine {
+            path,
+            reason,
+            yes,
+            allow_roots,
+        } => {
+            let q = holding_area()?;
+            let mut roots = default_roots();
+            roots.extend(allow_roots);
+            q.check_movable(&path, &roots)?;
+            let size = begone_core::walk::folder_stats(&path, &Default::default()).size_bytes
+                + std::fs::metadata(&path)
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .map_or(0, |m| m.len());
+            println!("{} ({})", path.display(), human_bytes(size));
+            println!(
+                "It will be moved to {} and can be put back with `begone restore`.",
+                q.root().display()
+            );
+            if !yes && !confirm("Move it?")? {
+                println!("Left it where it is.");
+                return Ok(());
+            }
+            let e = q.put(&path, &roots, &reason, now())?;
+            println!("Moved. Undo with: begone restore {}", e.id);
+        }
+        Command::Restore { id } => {
+            let e = holding_area()?.restore(&id)?;
+            println!("Put back {}", e.original.display());
+        }
+        Command::Held => {
+            let q = holding_area()?;
+            let entries = q.entries()?;
+            if entries.is_empty() {
+                println!("The holding area is empty.");
+            }
+            let total: u64 = entries.iter().map(|e| e.size_bytes).sum();
+            for e in &entries {
+                println!(
+                    "{}  {:>9}  {}  {}",
+                    e.id,
+                    human_bytes(e.size_bytes),
+                    ymd(e.moved_at),
+                    e.original.display()
+                );
+            }
+            if !entries.is_empty() {
+                println!(
+                    "{} items, {} held in {}",
+                    entries.len(),
+                    human_bytes(total),
+                    q.root().display()
+                );
+            }
+        }
+    }
+    Ok(())
+}
