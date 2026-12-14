@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Begone</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="demo-data.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="shell">
+    <nav class="rail" aria-label="Sections">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect x="1" y="1" width="30" height="30" rx="8" class="brand-tile"/>
+          <path d="M8 21.5c3.2-7.4 10.6-11 16.5-10.2" class="brand-sweep"/>
+          <circle cx="23.5" cy="21" r="2.6" class="brand-dot"/>
+        </svg>
+        <span class="brand-name">Begone</span>
+      </div>
+      <ul class="nav">
+        <li><button class="nav-item" data-view="scan" aria-current="page">Scan</button></li>
+        <li><button class="nav-item" data-view="findings">Findings <span class="nav-count" id="count-findings"></span></button></li>
+        <li><button class="nav-item" data-view="holding">Holding area <span class="nav-count" id="count-held"></span></button></li>
+      </ul>
+      <p class="rail-status" id="rail-status" role="status"></p>
+    </nav>
+
+    <main class="stage">
+      <!-- Scan -->
+      <section class="view view-scan" id="view-scan" data-view="scan">
+        <div class="scan-intro" id="scan-intro">
+          <h1 class="display">See what's taking space on this PC, and why.</h1>
+          <p class="lede">Begone reads which apps are installed, when you last opened them, and who owns each folder in AppData, ProgramData and your game folders. Every finding comes with a plain reason.</p>
+          <p class="promise">Scanning only reads. Nothing moves until you pick an item and confirm it, and anything you move can be put back.</p>
+          <div class="scan-actions">
+            <button class="btn btn-primary btn-large" id="scan-btn">Scan this PC</button>
+            <details class="settings" id="scan-settings">
+              <summary>Scan settings</summary>
+              <div class="settings-grid">
+                <label for="opt-min">Hide items smaller than</label>
+                <select id="opt-min">
+                  <option value="1MB">1 MB</option>
+                  <option value="10MB" selected>10 MB</option>
+                  <option value="50MB">50 MB</option>
+                  <option value="250MB">250 MB</option>
+                  <option value="1GB">1 GB</option>
+                </select>
+                <label for="opt-stale">Count a folder as left over after</label>
+                <span class="with-unit"><input id="opt-stale" type="number" min="7" max="3650" value="90"> days without changes</span>
+                <label for="opt-unused">Count an app as unused after</label>
+                <span class="with-unit"><input id="opt-unused" type="number" min="30" max="3650" value="180"> days without opening it</span>
+                <span class="settings-check">
+                  <input id="opt-all" type="checkbox">
+                  <label for="opt-all">Also list folders no app explains but something still writes to</label>
+                </span>
+              </div>
+            </details>
+          </div>
+          <div class="scanning" id="scanning" hidden>
+            <div class="scanning-track"><div class="scanning-bar"></div></div>
+            <p>Reading installed apps, launch history and folders. Nothing is being changed.</p>
+          </div>
+          <p class="error" id="scan-error" role="alert" hidden></p>
+        </div>
+
+        <div class="summary" id="summary" hidden>
+          <p class="summary-when" id="summary-when"></p>
+          <h1 class="display" id="summary-headline"></h1>
+          <div class="strip" id="strip" role="img"></div>
+          <ul class="legend" id="legend"></ul>
+          <p class="summary-meta" id="summary-meta"></p>
+          <ul class="notes" id="notes"></ul>
+          <div class="summary-actions">
+            <button class="btn btn-primary btn-large" id="review-btn">Review findings</button>
+            <button class="btn btn-quiet" id="rescan-btn">Scan again</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Findings -->
+      <section class="view view-findings" id="view-findings" data-view="findings" hidden>
+        <header class="toolbar">
+          <div class="tabs" role="tablist" aria-label="Kind of finding" id="kind-tabs"></div>
+          <div class="toolbar-right">
+            <input class="search" id="search" type="search" placeholder="Filter by name or folder" aria-label="Filter by name or folder">
+            <label class="sort">
+              <span class="visually-hidden">Sort by</span>
+              <select id="sort">
+                <option value="expected">Most space back</option>
+                <option value="size">Largest first</option>
+                <option value="confidence">Most sure first</option>
+                <option value="age">Longest untouched</option>
+              </select>
+            </label>
+          </div>
+        </header>
+        <div class="split">
+          <ul class="list" id="list" role="listbox" aria-label="Findings" tabindex="0"></ul>
+          <article class="detail" id="detail" aria-live="polite"></article>
+        </div>
+        <div class="empty" id="findings-empty" hidden></div>
+      </section>
+
+      <!-- Holding area -->
+      <section class="view view-holding" id="view-holding" data-view="holding" hidden>
+        <header class="holding-head">
+          <h1 class="title">Holding area</h1>
+          <p class="lede">Items you moved wait here, exactly as they were. Nothing is deleted. Put any of them back and it returns to the folder it came from.</p>
+          <p class="holding-folder"><span id="held-total"></span> <button class="link" id="open-held-folder">Show the folder in File Explorer</button></p>
+        </header>
+        <ul class="held" id="held-list"></ul>
+        <div class="empty" id="held-empty" hidden>
+          <p class="empty-title">Nothing is in the holding area.</p>
+          <p>When you move an item from Findings, it waits here until you put it back.</p>
+        </div>
+        <p class="error" id="held-error" role="alert" hidden></p>
+      </section>
+    </main>
+  </div>
+
+  <dialog class="confirm" id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p class="confirm-path" id="confirm-path"></p>
+      <p id="confirm-body"></p>
+      <div class="confirm-actions">
+        <button class="btn btn-quiet" value="cancel" autofocus>Keep it</button>
+        <button class="btn btn-primary" value="move" id="confirm-move">Move to holding area</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden>
+    <span id="toast-text"></span>
+    <button class="link" id="toast-action" hidden></button>
+  </div>
+</body>
+</html>

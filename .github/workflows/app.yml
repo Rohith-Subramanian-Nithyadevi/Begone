@@ -1,0 +1,125 @@
+name: Desktop app
+
+on:
+  push:
+    branches: [main, desktop-app]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            app/src-tauri -> target
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path app/src-tauri/Cargo.toml --check
+
+      - name: Lint
+        run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --release -- -D warnings
+
+      - name: Build the scanner
+        run: cargo build --release -p begone-cli
+
+      - name: Build the app
+        run: cargo build --release --manifest-path app/src-tauri/Cargo.toml
+
+      - name: Put the app and the scanner in one folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/begone.exe dist/
+          Copy-Item app/src-tauri/target/release/begone-app.exe dist/Begone.exe
+          Get-ChildItem dist | Format-Table Name, Length
+
+      # Opens the real app on the runner twice, lets it scan the runner (read-only),
+      # checks it is still running, and saves a screenshot of the summary and of
+      # the Findings screen.
+      - name: Open the app, scan, and take screenshots
+        shell: powershell
+        env:
+          BEGONE_HOME: ${{ runner.temp }}\begone-home
+          BEGONE_LOG: ${{ runner.temp }}\begone-app.log
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          # PrintWindow with PW_RENDERFULLCONTENT captures what WebView2 draws,
+          # which a plain screen copy can miss.
+          Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
+          using System;
+          using System.Drawing;
+          using System.Runtime.InteropServices;
+          public static class Shot {
+            [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+            [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+            public static void Save(IntPtr h, string path) {
+              RECT r; GetWindowRect(h, out r);
+              using (var bmp = new Bitmap(r.R - r.L, r.B - r.T))
+              using (var g = Graphics.FromImage(bmp)) {
+                IntPtr dc = g.GetHdc();
+                PrintWindow(h, dc, 2);
+                g.ReleaseHdc(dc);
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+              }
+            }
+          }
+          "@
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          foreach ($mode in @("1", "findings")) {
+            $env:BEGONE_AUTOSCAN = $mode
+            $app = Start-Process dist/Begone.exe -PassThru
+            Start-Sleep -Seconds 50
+            if ($app.HasExited) { throw "The app closed by itself (exit code $($app.ExitCode))." }
+            $app.Refresh()
+            [Shot]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
+            Start-Sleep -Seconds 2
+            $name = if ($mode -eq "1") { "summary" } else { "findings" }
+            [Shot]::Save($app.MainWindowHandle, "$PWD\screenshots\$name.png")
+            Stop-Process -Id $app.Id
+            Start-Sleep -Seconds 2
+            Write-Host "$name screenshot taken."
+          }
+          Write-Host "--- app log ---"
+          Get-Content $env:BEGONE_LOG
+          $log = Get-Content $env:BEGONE_LOG -Raw
+          if ($log -notmatch "ui: window started") { throw "The window's page never started." }
+          if ($log -match "ui: error") { throw "The page reported an error (see the log above)." }
+
+      # Also prints each screenshot into the log as base64 JPEG lines, so it can be
+      # read where artifact downloads aren't available.
+      - name: Print screenshots into the log
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
+          $params = New-Object System.Drawing.Imaging.EncoderParameters 1
+          $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 82L
+          foreach ($f in Get-ChildItem screenshots -Filter *.png) {
+            $img = [System.Drawing.Image]::FromFile($f.FullName)
+            $ms = New-Object System.IO.MemoryStream
+            $img.Save($ms, $codec, $params)
+            $b64 = [Convert]::ToBase64String($ms.ToArray())
+            for ($i = 0; $i -lt $b64.Length; $i += 4000) {
+              Write-Host ("BEGONE-SHOT " + $f.BaseName + " " + $b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)))
+            }
+          }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Begone-windows
+          path: dist/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: app-screenshots
+          path: screenshots/
+          if-no-files-found: ignore
