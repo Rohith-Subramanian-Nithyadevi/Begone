@@ -56,9 +56,12 @@ app\src-tauri\target\release\begone-app.exe
 ```
 
 The app looks for `begone.exe` in `BEGONE_CLI`, then next to itself, then on `PATH`.
+The app is `begone-app.exe`: Windows ignores case in file names, so naming it
+`Begone.exe` would overwrite the scanner in the same folder.
+
 CI (`.github/workflows/app.yml`) builds both, puts them in one folder as the
-`Begone-windows` download, opens the app on the runner, lets it scan, and saves a
-screenshot as `app-screenshot`.
+`Begone-windows` download, opens the app on the runner, lets it scan, and has the
+app save a picture of each screen as `app-screenshots`.
 
 To work on the design without Windows, open `app/ui/index.html` in a browser. Outside
 the app it uses the example report in `ui/demo-data.js`; add `?view=findings` or
