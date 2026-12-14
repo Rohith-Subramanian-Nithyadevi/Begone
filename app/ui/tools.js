@@ -326,7 +326,7 @@
       h("span", { class: "row-actions" },
         item && item.enabled ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setStartup(item, false) }, "Stop it starting") : null,
         !a.protected && (hogRow || a.efficient)
-          ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setEfficiency(a, !a.efficient) }, a.efficient ? "Back to normal" : "Efficiency mode")
+          ? h("button", { class: "btn btn-sm", type: "button", onclick: () => setEfficiency(a, !a.efficient) }, a.efficient ? "Back to normal" : "Efficiency mode")
           : null,
         a.protected ? h("span", { class: "chip lock", title: "Part of Windows or Begone" }, "Kept") :
           h("button", { class: "btn btn-sm", type: "button", onclick: () => endApp(a) }, "End")));

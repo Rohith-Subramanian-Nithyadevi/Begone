@@ -538,25 +538,49 @@ fn clear_user(id: &str, out: &mut Outcome) {
     }
 }
 
+/// System categories Begone clears itself (known folders, plain files), so
+/// they don't wait on Windows' cleaner. Files in use are left.
+const IN_HOUSE: &[&str] = &["temp", "winupdate", "wer", "dumps"];
+
+fn clear_paths(d: &Def, out: &mut Outcome) {
+    for p in d.paths {
+        let path = expand(p);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() => {
+                if std::fs::remove_file(&path).is_err() {
+                    out.skipped += 1;
+                }
+            }
+            Ok(_) => {
+                let (_, skipped) = clear_folder(&path, d.older_than_days, None);
+                out.skipped += skipped;
+            }
+            Err(_) => {}
+        }
+    }
+    out.done.push(d.id.into());
+}
+
 /// The system categories. Must run with administrator rights.
 pub fn clear_system(ids: &[String]) -> Outcome {
     let mut out = Outcome::default();
-    let handlers: Vec<&'static str> = DEFS
+    let picked: Vec<&Def> = DEFS
         .iter()
         .filter(|d| ids.iter().any(|i| i == d.id))
+        .collect();
+    for d in picked.iter().filter(|d| IN_HOUSE.contains(&d.id)) {
+        clear_paths(d, &mut out);
+    }
+    let handlers: Vec<&'static str> = picked
+        .iter()
+        .filter(|d| !IN_HOUSE.contains(&d.id))
         .filter_map(|d| d.handler)
         .filter(|h| handler_present(h))
         .collect();
-    if ids.iter().any(|i| i == "winupdate") {
-        let (_, skipped) =
-            clear_folder(&expand(r"%WINDIR%\SoftwareDistribution\Download"), 0, None);
-        out.skipped += skipped;
-        out.done.push("winupdate".into());
-    }
     if !handlers.is_empty() {
         match run_cleanmgr(&handlers) {
             Ok(()) => {
-                for d in DEFS
+                for d in picked
                     .iter()
                     .filter(|d| d.handler.is_some_and(|h| handlers.contains(&h)))
                 {
@@ -566,6 +590,10 @@ pub fn clear_system(ids: &[String]) -> Outcome {
             Err(e) => out.notes.push(e),
         }
     }
+    crate::log_line(&format!(
+        "cleanup: system done {:?}, skipped {}",
+        out.done, out.skipped
+    ));
     out
 }
 
