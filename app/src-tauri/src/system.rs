@@ -215,6 +215,10 @@ pub fn powershell(script: &str) -> Result<String, String> {
                 "-",
             ])
             .creation_flags(0x0800_0000)
+            // Started from PowerShell 7, the inherited module path points at
+            // PowerShell 7's own modules, which Windows PowerShell can't load
+            // (Get-FileHash, Expand-Archive and others go missing).
+            .env_remove("PSModulePath")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
