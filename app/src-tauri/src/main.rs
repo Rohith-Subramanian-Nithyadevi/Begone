@@ -290,7 +290,10 @@ async fn space_scan(app: tauri::AppHandle, target: String) -> Result<SpaceResult
             bytes: &bytes,
             cancel: &SPACE_CANCEL,
         };
+        // Listing folders mostly waits on the disk, so many more threads than
+        // cores keep it busy.
         let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(48)
             .stack_size(8 << 20)
             .build()
             .map_err(|e| e.to_string())?;
