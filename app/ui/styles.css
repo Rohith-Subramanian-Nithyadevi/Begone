@@ -658,3 +658,24 @@ kbd { padding: 2px 7px 3px; border-radius: 6px; background: var(--raised); borde
   color: var(--muted); font: 16px var(--display);
 }
 .welcome-dot { width: 24px; height: 24px; border-radius: 50%; background: var(--accent); box-shadow: 0 2px 8px rgba(127,151,255,0.45); }
+
+/* Windows' own clean-up */
+.wc h2 { font-size: 16px; margin: 0 0 4px; }
+.wc .muted { margin: 0; }
+.wc-list { display: grid; border-top: 1px solid var(--line); }
+.wc-row { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; padding: 12px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.wc-row input { margin-top: 3px; }
+.wc-main { display: grid; gap: 3px; min-width: 0; }
+.wc-name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--ink); font-weight: 550; }
+.wc-note { color: var(--ink-2); font-size: 13px; }
+.wc-cost { color: var(--warn); font-size: 13px; }
+.wc-size { display: grid; justify-items: end; gap: 4px; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; }
+.wc-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.wc-foot p { margin: 0; color: var(--ink-2); }
+.wc-result { margin: 0; color: var(--ink); }
+.small { font-size: 12.5px; }
+.fail-list { display: grid; gap: 8px; margin: 8px 0 0; padding: 0; list-style: none; max-height: 40vh; overflow: auto; }
+.fail-list li { display: grid; gap: 2px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.fail-list b { color: var(--ink); font-weight: 550; overflow-wrap: anywhere; }
+.fail-list li span { color: var(--ink-2); font-size: 13px; }
+.muted { color: var(--muted); }

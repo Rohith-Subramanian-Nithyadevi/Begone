@@ -100,12 +100,28 @@ jobs:
           if ($log -notmatch "ui: usb format worked") { throw "Formatting the virtual disk from the window didn't work." }
           if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
-          foreach ($want in "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+          if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
+          foreach ($want in "ui: space small", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match [regex]::Escape($want)) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
           }
 
       # Opens Begone a second time, as it would after a restart, and checks that
       # Fetch loads the list it saved instead of reading every drive again.
+      - name: Run the administrator helper for Windows' clean-up
+        shell: pwsh
+        run: |
+          # The runner already has administrator rights, so the helper runs
+          # straight away: clear Windows' temp files and the update download
+          # cache, then measure the component store.
+          $out = Join-Path $env:RUNNER_TEMP "wc.json"
+          $p = Start-Process dist/begone-app.exe -ArgumentList "--windows-cleanup","temp,winupdate,thumbs","--out",$out -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id; Write-Host "::warning::clean-up helper still running after 10 minutes" }
+          if (Test-Path $out) { Write-Host "clean-up: $(Get-Content $out -Raw)" } else { throw "The clean-up helper wrote nothing." }
+          $cs = Join-Path $env:RUNNER_TEMP "cs.json"
+          $p = Start-Process dist/begone-app.exe -ArgumentList "--component-store","analyze","--out",$cs -PassThru -WindowStyle Hidden
+          if (-not $p.WaitForExit(900000)) { Stop-Process -Id $p.Id; Write-Host "::warning::component store check still running after 15 minutes" }
+          if (Test-Path $cs) { Write-Host "component store: $(Get-Content $cs -Raw)" } else { Write-Host "::warning::component store check wrote nothing" }
+
       - name: Open the app again and check Fetch remembers its list
         shell: pwsh
         timeout-minutes: 5

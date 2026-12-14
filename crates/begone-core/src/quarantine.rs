@@ -116,7 +116,25 @@ fn remove_tree(p: &Path) -> io::Result<()> {
     }
 }
 
-/// Rename, or copy + verify + remove the source when crossing drives.
+/// Copy back into `original` whatever is in `copy` but no longer in `original`.
+fn put_back_missing(copy: &Path, original: &Path) -> io::Result<()> {
+    let md = fs::symlink_metadata(copy)?;
+    if md.is_file() {
+        if fs::symlink_metadata(original).is_err() {
+            fs::copy(copy, original)?;
+        }
+        return Ok(());
+    }
+    fs::create_dir_all(original)?;
+    for entry in fs::read_dir(copy)? {
+        let entry = entry?;
+        put_back_missing(&entry.path(), &original.join(entry.file_name()))?;
+    }
+    Ok(())
+}
+
+/// Rename, or copy + verify + remove the source when crossing drives. If the
+/// source can't be fully removed, it is made whole again and the copy dropped.
 fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Ok(()) => Ok(()),
@@ -133,7 +151,16 @@ fn move_tree(from: &Path, to: &Path) -> io::Result<()> {
                     "copy verification failed ({before} vs {after} bytes)"
                 )));
             }
-            remove_tree(from)
+            if let Err(err) = remove_tree(from) {
+                // Part of the original may already be gone (a file in use
+                // stops the delete half way). Put every missing file back
+                // from the copy, so the item is whole again where it was,
+                // then drop the copy.
+                put_back_missing(to, from)?;
+                let _ = remove_tree(to);
+                return Err(err);
+            }
+            Ok(())
         }
         Err(e) => Err(e),
     }
@@ -296,6 +323,22 @@ impl Quarantine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_files_come_back_from_the_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let orig = dir.path().join("orig");
+        let copy = dir.path().join("copy");
+        fs::create_dir_all(orig.join("sub")).unwrap();
+        fs::write(orig.join("a.txt"), b"a").unwrap();
+        fs::write(orig.join("sub/b.txt"), b"bb").unwrap();
+        copy_tree(&orig, &copy).unwrap();
+        // A delete that stopped half way.
+        fs::remove_file(orig.join("sub/b.txt")).unwrap();
+        put_back_missing(&copy, &orig).unwrap();
+        assert_eq!(fs::read(orig.join("sub/b.txt")).unwrap(), b"bb");
+        assert_eq!(fs::read(orig.join("a.txt")).unwrap(), b"a");
+    }
 
     #[test]
     fn put_and_restore_round_trip() {
