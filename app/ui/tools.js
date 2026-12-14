@@ -66,6 +66,7 @@
     startup_set: () => loadStartup(true),
     privacy_set: () => loadPrivacy(),
     start_program: () => tickMemory(),
+    memory_efficiency: () => tickMemory(),
   };
 
   // ---------------------------------------------------------------- Fetch
@@ -95,8 +96,8 @@
   async function pollIndex() {
     if (pollingIndex) return;
     pollingIndex = true;
-    while (fetchState.status && fetchState.status.state === "building") {
-      await wait(400);
+    while (fetchState.status && (fetchState.status.state === "building" || fetchState.status.checking)) {
+      await wait(fetchState.status.checking ? 2000 : 400);
       try { fetchState.status = await call("search_status"); } catch { break; }
       if (B.state.view === "fetch") { renderFetchStatus(); if ($("fetch-q").value.trim()) runSearch(); }
     }
@@ -114,10 +115,14 @@
       parts.push(h("span", { class: "spinner", "aria-hidden": "true" }),
         h("span", {}, s.files ? `Reading ${drives}: ${count(s.files)} files so far…` : `Getting ${drives || "your drives"} ready…`));
     } else if (s.state === "ready") {
-      const how = s.method === "fileTable"
-        ? `Read ${drives} from the drive’s file table in ${(s.buildMs / 1000).toFixed(1)} s.`
-        : `Listed ${drives} folder by folder in ${(s.buildMs / 1000).toFixed(0)} s.`;
-      parts.push(h("span", {}, `${count(s.files)} files and ${plural(s.apps, "app")}. ${how} ${s.live ? "New and renamed files show up as they happen." : ""}`));
+      const secs = s.buildMs / 1000;
+      const how = s.restored
+        ? `Loaded ${drives} from last time in ${secs < 1 ? `${s.buildMs} ms` : `${secs.toFixed(1)} s`}.`
+        : s.method === "fileTable"
+          ? `Read ${drives} from the drive’s file table in ${secs.toFixed(1)} s.`
+          : `Listed ${drives} folder by folder in ${secs.toFixed(0)} s.`;
+      parts.push(h("span", {}, `${count(s.files)} files and ${plural(s.apps, "app")}. ${how} ${s.live ? "New, renamed and deleted files show up as they happen." : ""}`));
+      if (s.checking) parts.push(h("span", { class: "fetch-checking" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Checking for changes made while Begone was closed. Search away meanwhile."));
       parts.push(h("button", { class: "link", type: "button", onclick: () => startIndex(true) }, "Rebuild"));
     } else if (s.state === "failed") {
       parts.push(h("span", { class: "bad" }, s.error || "Fetch couldn’t read your drives."));
@@ -126,7 +131,7 @@
     box.replaceChildren(...parts);
     if (s.method === "folders" && !(B.state.info && B.state.info.elevated)) {
       box.append(h("span", { class: "fetch-admin" },
-        "With administrator rights, Fetch reads the whole drive in seconds and keeps up with new files. ",
+        "With administrator rights, Fetch reads a whole drive in seconds and, after a restart, catches up on what changed in a moment instead of listing every folder again. ",
         h("button", { class: "link", type: "button", onclick: B.restartAsAdmin }, "Restart as administrator")));
     }
   }
@@ -225,7 +230,7 @@
     enter: () => {
       renderKinds();
       if (!fetchState.started) startIndex(false);
-      else call("search_status").then((s) => { fetchState.status = s; renderFetchStatus(); if (s.state === "building") pollIndex(); }).catch(swallow);
+      else call("search_status").then((s) => { fetchState.status = s; renderFetchStatus(); if (s.state === "building" || s.checking) pollIndex(); }).catch(swallow);
       renderFetchStatus();
       renderHits();
       $("fetch-q").focus();
@@ -271,17 +276,29 @@
     $("mem-legend").replaceChildren(...segs.map(([, v, c, name]) => h("li", {}, h("span", { class: "swatch", style: `--seg:${c}` }), name, h("b", {}, bytes(v)))),
       h("li", {}, h("span", { class: "swatch", style: "--seg:var(--line)" }), "Free", h("b", {}, bytes(s.available))));
 
-    const flagged = s.apps.filter((a) => a.flag && !a.protected);
+    const hogs = s.apps.filter((a) => a.hog && !a.protected).sort((x, y) => y.cpuAvg - x.cpuAvg);
+    const hbox = $("mem-hogs");
+    hbox.hidden = !hogs.length;
+    if (hogs.length) {
+      const power = s.onBattery === true
+        ? `You’re on battery${s.battery != null ? ` at ${s.battery}%` : ""}, so this shortens how long it lasts.`
+        : s.onBattery === false ? "You’re plugged in now; on battery this would shorten how long it lasts." : null;
+      hbox.replaceChildren(
+        h("h2", {}, `${plural(hogs.length, "app")} ${hogs.length === 1 ? "is" : "are"} working hard in the background`),
+        h("p", { class: "why" }, "Efficiency mode keeps an app running but slows it right down, as Task Manager does. Ending it stops it until it starts again.", power ? ` ${power}` : ""),
+        h("ul", { class: "mem-rows" }, ...hogs.map((a) => memRow(a, true))));
+    }
+    const flagged = s.apps.filter((a) => a.flag && !a.protected && !a.hog);
     const fbox = $("mem-flagged");
     fbox.hidden = !flagged.length;
     if (flagged.length) {
       const total = flagged.reduce((t, a) => t + a.bytes, 0);
       fbox.replaceChildren(
         h("h2", {}, `${plural(flagged.length, "app")} you don’t seem to use ${flagged.length === 1 ? "is" : "are"} holding ${bytes(total)}`),
-        h("ul", { class: "mem-rows" }, ...flagged.map(memRow)));
+        h("ul", { class: "mem-rows" }, ...flagged.map((a) => memRow(a))));
     }
     $("mem-groups").replaceChildren(...GROUPS.map((g) => {
-      const list = s.apps.filter((a) => a.group === g.key && !(a.flag && !a.protected));
+      const list = s.apps.filter((a) => a.group === g.key && !((a.flag || a.hog) && !a.protected));
       const total = s.apps.filter((a) => a.group === g.key).reduce((t, a) => t + a.bytes, 0);
       const open = memState.open.has(g.key);
       return h("section", { class: "group mem-group" },
@@ -289,25 +306,44 @@
           class: "group-head", type: "button", "aria-expanded": String(open),
           onclick: () => { if (open) memState.open.delete(g.key); else memState.open.add(g.key); renderMemory(); },
         }, h("span", { class: "group-title" }, h("b", {}, g.name), h("small", {}, g.note)), h("span", { class: "group-size" }, bytes(total))),
-        open ? h("ul", { class: "mem-rows" }, ...list.map(memRow)) : null);
+        open ? h("ul", { class: "mem-rows" }, ...list.map((a) => memRow(a))) : null);
     }));
   }
 
-  function memRow(a) {
+  function memRow(a, hogRow) {
     const u = a.usage;
     const last = u && u.lastRun ? `Last opened ${age(u.lastRun)}` : u ? "Opened before, date unknown" : null;
     const item = startupFor(a.path);
-    return h("li", { class: `mem-row${a.flag ? " flagged-row" : ""}` },
+    const why = hogRow ? a.hog : a.flag;
+    return h("li", { class: `mem-row${why ? " flagged-row" : ""}` },
       h("span", { class: "label" },
-        h("b", {}, a.name, a.pids.length > 1 ? h("small", {}, ` ${a.pids.length} processes`) : null),
-        a.flag ? h("span", { class: "why" }, a.flag) : last ? h("span", { class: "note" }, last) : null,
+        h("b", {}, a.name, a.pids.length > 1 ? h("small", {}, ` ${a.pids.length} processes`) : null,
+          a.efficient ? h("span", { class: "chip", title: "Begone slowed it down to save power" }, "Efficiency mode") : null),
+        why ? h("span", { class: "why" }, why) : last ? h("span", { class: "note" }, last) : null,
         a.path ? h("span", { class: "real" }, a.path) : null),
       h("span", { class: "cpu" }, a.cpu >= 0.1 ? `${a.cpu.toFixed(1)}% CPU` : "idle"),
       h("span", { class: "size" }, bytes(a.bytes)),
       h("span", { class: "row-actions" },
         item && item.enabled ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setStartup(item, false) }, "Stop it starting") : null,
+        !a.protected && (hogRow || a.efficient)
+          ? h("button", { class: "btn btn-sm", type: "button", onclick: () => setEfficiency(a, !a.efficient) }, a.efficient ? "Back to normal" : "Efficiency mode")
+          : null,
         a.protected ? h("span", { class: "chip lock", title: "Part of Windows or Begone" }, "Kept") :
           h("button", { class: "btn btn-sm", type: "button", onclick: () => endApp(a) }, "End")));
+  }
+
+  async function setEfficiency(a, on) {
+    await change({
+      title: on ? `Put ${a.name} in efficiency mode?` : `Return ${a.name} to normal speed?`,
+      body: on
+        ? [`${a.name} keeps running, at the lowest priority and on the processor’s slowest, most efficient setting. It may take longer to sync or finish what it’s doing.`, "Windows forgets this when the app restarts."]
+        : [`${a.name} goes back to normal priority and speed.`],
+      ok: on ? "Slow it down" : "Return to normal",
+      run: () => call("memory_efficiency", { key: a.key, on }),
+      record: on ? `Put ${a.name} in efficiency mode` : `Returned ${a.name} to normal speed`,
+      undo: { label: on ? "Back to normal" : "Efficiency mode", call: "memory_efficiency", args: { key: a.key, on: !on } },
+    });
+    tickMemory();
   }
 
   async function endApp(a) {
@@ -604,7 +640,7 @@
 
   const DATA = {
     scans: { name: "Saved scans", note: "The last scan and the list of earlier scans on Overview." },
-    search: { name: "Fetch index", note: "The list of files Fetch searches. Kept in memory only; it builds again when you open Fetch." },
+    search: { name: "Fetch index", note: "The list of files Fetch searches, saved so Begone doesn’t read your drives again at every start. Clearing it makes Fetch read every drive again next time." },
     webview: { name: "Window cache", note: "Files the app’s window keeps, like any browser. Clearing it also forgets the window’s own settings." },
     changes: { name: "Changes list", note: "The list below. Clearing it removes the Undo buttons, not the changes." },
     prefs: { name: "Your choices", note: "The drive you picked, scan settings and the hidden info card." },
@@ -708,7 +744,7 @@
   $("upd-check").addEventListener("click", checkUpdate);
 
   B.addView("settings", {
-    enter: () => { renderSettings(); loadStored(); },
+    enter: () => { renderSettings(); loadStored(); if (window.BegoneFetchBar) window.BegoneFetchBar.refresh(); },
     render: renderSettings,
   });
 
@@ -729,7 +765,9 @@
     await snap("fetch");
     B.show("memory");
     await wait(2500);
-    logEvent(`memory ${memState.snap ? `${memState.snap.apps.length} apps, ${memState.snap.apps.filter((a) => a.flag).length} flagged` : "none"}`);
+    // CPU averages settle over a few snapshots.
+    await wait(6000);
+    logEvent(`memory ${memState.snap ? `${memState.snap.apps.length} apps, ${memState.snap.apps.filter((a) => a.flag).length} flagged, ${memState.snap.apps.filter((a) => a.hog).length} busy, battery ${memState.snap.onBattery}` : "none"}`);
     await snap("memory");
     B.show("startup");
     for (let i = 0; i < 60 && !startupState.items; i += 1) await wait(500);
