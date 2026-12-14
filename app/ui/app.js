@@ -581,7 +581,11 @@
 
   // CI only (BEGONE_AUTOSCAN): scan, then save a picture of each screen.
   async function autoscan(mode) {
-    const snap = async (name) => { await wait(1200); await call("capture", { name }).catch(() => {}); };
+    const snap = async (name) => {
+      await wait(1200);
+      logEvent(`snap ${name}`);
+      await call("capture", { name }).catch((e) => logEvent(`snap ${name} failed: ${e}`));
+    };
     await snap("start");
     await runScan();
     await snap("summary");

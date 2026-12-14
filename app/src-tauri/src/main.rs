@@ -144,6 +144,8 @@ fn holding_area() -> Result<Quarantine, String> {
 
 /// When `BEGONE_LOG` names a file, append one line to it. Used by CI to check
 /// that the window loaded and the scan ran; does nothing otherwise.
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn log_line(line: &str) {
     if let Some(p) = std::env::var_os("BEGONE_LOG") {
         use std::io::Write;
@@ -152,7 +154,11 @@ fn log_line(line: &str) {
             .append(true)
             .open(p)
         {
-            let _ = writeln!(f, "{line}");
+            let secs = START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_secs_f32();
+            let _ = writeln!(f, "{secs:7.1}s {line}");
         }
     }
 }
@@ -320,6 +326,7 @@ fn capture(window: tauri::WebviewWindow, name: String) {
         return;
     }
     let path = PathBuf::from(dir).join(format!("{name}.png"));
+    log_line(&format!("capture {name} requested"));
     #[cfg(windows)]
     {
         let result = window.with_webview(move |webview| capture_webview(webview, path, name));
@@ -331,6 +338,30 @@ fn capture(window: tauri::WebviewWindow, name: String) {
     {
         let _ = (window, path);
         log_line(&format!("capture {name}: only on Windows"));
+    }
+}
+
+/// Logs when one of WebView2's own processes fails, for CI diagnostics.
+#[cfg(windows)]
+fn watch_webview(webview: tauri::webview::PlatformWebview) {
+    use webview2_com::ProcessFailedEventHandler;
+    // SAFETY: plain WebView2 COM calls on the webview's own thread.
+    unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+            let mut kind = Default::default();
+            if let Some(args) = args {
+                let _ = args.ProcessFailedKind(&mut kind);
+            }
+            log_line(&format!("webview process failed: {kind:?}"));
+            Ok(())
+        }));
+        let mut token = 0;
+        if let Err(e) = core.add_ProcessFailed(&handler, &mut token) {
+            log_line(&format!("could not watch the webview: {e}"));
+        }
     }
 }
 
@@ -377,7 +408,20 @@ fn capture_webview(webview: tauri::webview::PlatformWebview, path: PathBuf, name
 }
 
 fn main() {
+    log_line("app started");
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(windows)]
+            if std::env::var_os("BEGONE_LOG").is_some() {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.with_webview(watch_webview);
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = app;
+            Ok(())
+        })
         .on_page_load(|_, payload| {
             log_line(&format!("page {:?}: {}", payload.event(), payload.url()));
         })
