@@ -308,6 +308,74 @@ fn open_apps_settings() -> Result<(), String> {
     }
 }
 
+/// Save a PNG of what the window shows to `BEGONE_CAPTURE_DIR\<name>.png`.
+/// Only CI sets that folder; without it this does nothing. It uses WebView2's
+/// own capture, because a screen copy on a build machine can come out blank.
+#[tauri::command]
+fn capture(window: tauri::WebviewWindow, name: String) {
+    let Some(dir) = std::env::var_os("BEGONE_CAPTURE_DIR") else {
+        return;
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return;
+    }
+    let path = PathBuf::from(dir).join(format!("{name}.png"));
+    #[cfg(windows)]
+    {
+        let result = window.with_webview(move |webview| capture_webview(webview, path, name));
+        if let Err(e) = result {
+            log_line(&format!("capture failed: {e}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, path);
+        log_line(&format!("capture {name}: only on Windows"));
+    }
+}
+
+#[cfg(windows)]
+fn capture_webview(webview: tauri::webview::PlatformWebview, path: PathBuf, name: String) {
+    use webview2_com::CapturePreviewCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+    use windows::Win32::System::Com::{IStream, STGM_CREATE, STGM_WRITE};
+    use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+
+    // SAFETY: plain WebView2 and shell COM calls on the webview's own thread.
+    unsafe {
+        let core = match webview.controller().CoreWebView2() {
+            Ok(c) => c,
+            Err(e) => return log_line(&format!("capture {name} failed: {e}")),
+        };
+        let stream = match SHCreateStreamOnFileEx(
+            &HSTRING::from(path.as_os_str()),
+            (STGM_CREATE | STGM_WRITE).0,
+            FILE_ATTRIBUTE_NORMAL.0,
+            true,
+            None::<&IStream>,
+        ) {
+            Ok(s) => s,
+            Err(e) => return log_line(&format!("capture {name} failed: {e}")),
+        };
+        let keep = stream.clone();
+        let done = name.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+            drop(keep);
+            log_line(&format!("capture {done}: {result:?}"));
+            Ok(())
+        }));
+        if let Err(e) = core.CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+            &stream,
+            &handler,
+        ) {
+            log_line(&format!("capture {name} failed: {e}"));
+        }
+    }
+}
+
 fn main() {
     tauri::Builder::default()
         .on_page_load(|_, payload| {
@@ -315,6 +383,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             log_event,
+            capture,
             app_info,
             scan,
             held,

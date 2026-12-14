@@ -23,6 +23,11 @@ tauri = { version = "2", features = ["custom-protocol"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# Only for CI's screenshots: WebView2's own capture of the page.
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_System_Com", "Win32_Storage_FileSystem"] }
+
 [profile.release]
 codegen-units = 1
 lto = true
