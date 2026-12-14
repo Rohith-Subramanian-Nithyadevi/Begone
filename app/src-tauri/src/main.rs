@@ -24,6 +24,7 @@ mod search;
 mod space;
 mod startup;
 mod system;
+mod update;
 mod usb;
 
 use begone_core::quarantine::{Entry, Quarantine};
@@ -64,6 +65,8 @@ struct AppInfo {
     /// take screenshots of a real scan.
     autoscan: Option<String>,
     autoscan_target: Option<String>,
+    /// This app's own version, compared with GitHub's newest release.
+    version: &'static str,
 }
 
 /// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
@@ -205,6 +208,7 @@ fn app_info() -> AppInfo {
         elevated: system::elevated(),
         autoscan: std::env::var("BEGONE_AUTOSCAN").ok().filter(|v| v == "1"),
         autoscan_target: std::env::var("BEGONE_SCAN_TARGET").ok(),
+        version: update::current(),
     }
 }
 
@@ -800,6 +804,39 @@ fn privacy_set(switch: privacy::Switch) -> Result<Vec<privacy::Device>, String> 
     r
 }
 
+// ---------------------------------------------------------------- Updates
+
+#[tauri::command]
+async fn update_check() -> Result<update::Info, String> {
+    tauri::async_runtime::spawn_blocking(update::check)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Download, check and unpack the new version, then close so the helper can
+/// swap the files and open Begone again.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle, version: String) -> Result<(), String> {
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let to = update::app_folder()?;
+        let step = |s: &str| {
+            let _ = handle.emit("update-step", s.to_string());
+        };
+        let files = update::download(&version, &step)?;
+        log_line(&format!("update: {version} ready in {}", files.display()));
+        step("Restarting…");
+        update::hand_over(&files, &to)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        app.exit(0);
+    });
+    Ok(())
+}
+
 // ---------------------------------------------------------------- Begone's own data
 
 #[derive(Debug, Serialize)]
@@ -948,7 +985,9 @@ fn main() {
             privacy_list,
             privacy_set,
             storage_info,
-            storage_clear
+            storage_clear,
+            update_check,
+            update_install
         ])
         .run(tauri::generate_context!())
         .expect("error while running Begone");
