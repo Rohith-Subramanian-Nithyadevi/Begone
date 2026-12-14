@@ -44,7 +44,7 @@ jobs:
       # checks it is still running, and saves a screenshot of the summary and of
       # the Findings screen.
       - name: Open the app, scan, and take screenshots
-        shell: pwsh
+        shell: powershell
         env:
           BEGONE_HOME: ${{ runner.temp }}\begone-home
           BEGONE_LOG: ${{ runner.temp }}\begone-app.log
@@ -52,7 +52,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           # PrintWindow with PW_RENDERFULLCONTENT captures what WebView2 draws,
           # which a plain screen copy can miss.
-          Add-Type -ReferencedAssemblies System.Drawing, System.Drawing.Primitives -TypeDefinition @"
+          Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
           using System;
           using System.Drawing;
           using System.Runtime.InteropServices;
