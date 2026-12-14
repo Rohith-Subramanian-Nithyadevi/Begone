@@ -5,136 +5,222 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Begone</title>
   <link rel="stylesheet" href="styles.css">
-  <script src="demo-data.js" defer></script>
-  <script src="app.js" defer></script>
 </head>
 <body>
-  <div class="shell">
-    <nav class="rail" aria-label="Sections">
+  <div class="app">
+    <nav class="rail" aria-label="Begone">
       <div class="brand">
-        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-          <rect x="1" y="1" width="30" height="30" rx="8" class="brand-tile"/>
-          <path d="M8 21.5c3.2-7.4 10.6-11 16.5-10.2" class="brand-sweep"/>
-          <circle cx="23.5" cy="21" r="2.6" class="brand-dot"/>
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8"/>
+          <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
         </svg>
-        <span class="brand-name">Begone</span>
+        <span>Begone</span>
       </div>
       <ul class="nav">
-        <li><button class="nav-item" data-view="scan" aria-current="page">Scan</button></li>
-        <li><button class="nav-item" data-view="findings">Findings <span class="nav-count" id="count-findings"></span></button></li>
-        <li><button class="nav-item" data-view="holding">Holding area <span class="nav-count" id="count-held"></span></button></li>
+        <li><button class="nav-item" data-view="overview" aria-current="page">Overview</button></li>
+        <li><button class="nav-item" data-view="space">Space<span class="nav-note" id="nav-space"></span></button></li>
+        <li><button class="nav-item" data-view="cleanup">Clean up<span class="nav-note" id="nav-cleanup"></span></button></li>
+        <li><button class="nav-item" data-view="holding">Holding area<span class="nav-note" id="nav-holding"></span></button></li>
       </ul>
-      <p class="rail-status" id="rail-status" role="status"></p>
+      <div class="rail-foot">
+        <p class="rights" id="rights"></p>
+        <p class="status" id="status"></p>
+      </div>
     </nav>
 
-    <main class="stage">
-      <!-- Scan -->
-      <section class="view view-scan" id="view-scan" data-view="scan">
-        <div class="scan-intro" id="scan-intro">
-          <h1 class="display">See what's taking space on this PC, and why.</h1>
-          <p class="lede">Begone reads which apps are installed, when you last opened them, and who owns each folder in AppData, ProgramData and your game folders. Every finding comes with a plain reason.</p>
-          <p class="promise">Scanning only reads. Nothing moves until you pick an item and confirm it, and anything you move can be put back.</p>
-          <div class="scan-actions">
-            <button class="btn btn-primary btn-large" id="scan-btn">Scan this PC</button>
-            <details class="settings" id="scan-settings">
-              <summary>Scan settings</summary>
-              <div class="settings-grid">
-                <label for="opt-min">Hide items smaller than</label>
+    <main class="main" id="main">
+      <!-- Overview -->
+      <section class="view" id="view-overview" aria-labelledby="overview-title">
+        <header class="page-head">
+          <h1 id="overview-title">See where your space goes, and what can go.</h1>
+        </header>
+
+        <aside class="info" id="info" aria-labelledby="info-title">
+          <div class="info-icon" aria-hidden="true">i</div>
+          <div class="info-body">
+            <h2 id="info-title">How Begone works things out</h2>
+            <div id="info-more">
+              <p>Begone first adds up every file on the drive or in the folder you pick, so each gigabyte has a place. Then it matches the folders in AppData, ProgramData, Program Files, your game folders and Temp to the apps that Windows, Steam, Epic, GOG, Ubisoft and the Microsoft Store say are installed. Windows’ own records of when each app last ran tell it what you still use.</p>
+              <ul class="info-rules">
+                <li><b>Leftover:</b> no installed app owns the folder, and nothing has changed it for a while.</li>
+                <li><b>Cache, logs, temporary files:</b> data an app makes again by itself.</li>
+                <li><b>Unused app:</b> installed, but not opened for months.</li>
+              </ul>
+              <p>Scanning only reads. Remove moves an item to the holding area, where you can put it back. Its space comes back when you delete it from there for good.</p>
+            </div>
+          </div>
+          <button class="link info-toggle" id="info-toggle" aria-expanded="true" aria-controls="info-more">Hide</button>
+        </aside>
+
+        <div class="setup" id="setup">
+          <div class="setup-head">
+            <h2>What should Begone look at?</h2>
+            <p class="sub">Pick a drive, or choose one folder.</p>
+          </div>
+          <div class="targets" id="targets" role="radiogroup" aria-label="Drive or folder to scan"></div>
+          <div class="rights-note" id="rights-note" hidden>
+            <p>Some Windows folders, like restore points, open only with administrator rights. Without them, Begone counts that space as one block it can’t look inside.</p>
+            <button class="btn" id="admin-btn">Restart as administrator</button>
+          </div>
+          <details class="options" id="options">
+            <summary>Scan settings</summary>
+            <div class="options-grid">
+              <label class="check">
+                <input type="checkbox" id="opt-findings" checked>
+                <span>Also look for things to clean up<small>Leftovers, caches, logs and unused apps on this PC.</small></span>
+              </label>
+              <label class="check">
+                <input type="checkbox" id="opt-all">
+                <span>Show folders Begone can’t explain<small>No known owner, but something still writes to them.</small></span>
+              </label>
+              <label>Hide findings smaller than
                 <select id="opt-min">
                   <option value="1MB">1 MB</option>
                   <option value="10MB" selected>10 MB</option>
                   <option value="50MB">50 MB</option>
-                  <option value="250MB">250 MB</option>
+                  <option value="100MB">100 MB</option>
                   <option value="1GB">1 GB</option>
                 </select>
-                <label for="opt-stale">Count a folder as left over after</label>
-                <span class="with-unit"><input id="opt-stale" type="number" min="7" max="3650" value="90"> days without changes</span>
-                <label for="opt-unused">Count an app as unused after</label>
-                <span class="with-unit"><input id="opt-unused" type="number" min="30" max="3650" value="180"> days without opening it</span>
-                <span class="settings-check">
-                  <input id="opt-all" type="checkbox">
-                  <label for="opt-all">Also list folders no app explains but something still writes to</label>
-                </span>
-              </div>
-            </details>
+              </label>
+              <label>Leftover after this many unchanged days
+                <input type="number" id="opt-stale" min="1" max="3650" value="90">
+              </label>
+              <label>App counts as unused after this many days
+                <input type="number" id="opt-unused" min="1" max="3650" value="180">
+              </label>
+            </div>
+          </details>
+          <div class="scan-row">
+            <button class="btn btn-primary btn-big" id="scan-btn">Scan</button>
+            <p class="last-scan" id="last-scan"></p>
           </div>
-          <div class="scanning" id="scanning" hidden>
-            <div class="scanning-track"><div class="scanning-bar"></div></div>
-            <p>Reading installed apps, launch history and folders. Nothing is being changed.</p>
+          <div class="progress" id="progress" hidden aria-live="polite">
+            <div class="progress-line" id="progress-space-line">
+              <span class="spinner" aria-hidden="true"></span>
+              <p id="progress-space">Adding up folders…</p>
+              <button class="link" id="stop-btn">Stop</button>
+            </div>
+            <div class="progress-line" id="progress-findings-line">
+              <span class="spinner" aria-hidden="true"></span>
+              <p id="progress-findings">Matching folders to installed apps…</p>
+            </div>
           </div>
-          <p class="error" id="scan-error" role="alert" hidden></p>
+          <p class="error" id="scan-error" hidden role="alert"></p>
         </div>
 
-        <div class="summary" id="summary" hidden>
-          <p class="summary-when" id="summary-when"></p>
-          <h1 class="display" id="summary-headline"></h1>
-          <div class="strip" id="strip" role="img"></div>
-          <ul class="legend" id="legend"></ul>
-          <p class="summary-meta" id="summary-meta"></p>
-          <ul class="notes" id="notes"></ul>
-          <div class="summary-actions">
-            <button class="btn btn-primary btn-large" id="review-btn">Review findings</button>
-            <button class="btn btn-quiet" id="rescan-btn">Scan again</button>
+        <div class="results" id="results" hidden>
+          <section class="usage" aria-labelledby="usage-title">
+            <div class="usage-head">
+              <h2 id="usage-title"></h2>
+              <p class="usage-free" id="usage-free"></p>
+            </div>
+            <div class="bar bar-lg" id="usage-bar"></div>
+            <ul class="legend" id="usage-legend"></ul>
+            <p class="fine" id="usage-note"></p>
+          </section>
+          <div class="cards">
+            <section class="card" aria-labelledby="clean-title">
+              <h2 id="clean-title"></h2>
+              <ul class="mini-list" id="clean-list"></ul>
+              <button class="btn btn-primary" id="to-cleanup">Review and clean up</button>
+            </section>
+            <section class="card" aria-labelledby="big-title">
+              <h2 id="big-title">Biggest folders</h2>
+              <ul class="mini-list" id="big-list"></ul>
+              <button class="btn" id="to-space">Explore all the space</button>
+            </section>
           </div>
+          <section class="facts-strip" aria-label="About this scan">
+            <p id="scan-facts"></p>
+            <ul id="scan-notes"></ul>
+          </section>
+          <section class="history" id="history-box" hidden aria-labelledby="history-title">
+            <h2 id="history-title">Earlier scans</h2>
+            <table class="history-table">
+              <thead><tr><th scope="col">When</th><th scope="col">Scanned</th><th scope="col">Free then</th><th scope="col">Could clean up</th></tr></thead>
+              <tbody id="history"></tbody>
+            </table>
+          </section>
         </div>
       </section>
 
-      <!-- Findings -->
-      <section class="view view-findings" id="view-findings" data-view="findings" hidden>
-        <header class="toolbar">
-          <div class="tabs" role="tablist" aria-label="Kind of finding" id="kind-tabs"></div>
-          <div class="toolbar-right">
-            <input class="search" id="search" type="search" placeholder="Filter by name or folder" aria-label="Filter by name or folder">
-            <label class="sort">
-              <span class="visually-hidden">Sort by</span>
-              <select id="sort">
-                <option value="expected">Most space back</option>
-                <option value="size">Largest first</option>
-                <option value="confidence">Most sure first</option>
-                <option value="age">Longest untouched</option>
-              </select>
-            </label>
+      <!-- Space -->
+      <section class="view" id="view-space" hidden aria-labelledby="space-title">
+        <header class="page-head">
+          <nav class="crumbs" id="crumbs" aria-label="Folder path"></nav>
+          <div class="space-title-row">
+            <h1 id="space-title">Space</h1>
+            <p class="space-total" id="space-total"></p>
           </div>
+          <p class="sub" id="space-note"></p>
         </header>
-        <div class="split">
-          <ul class="list" id="list" role="listbox" aria-label="Findings" tabindex="0"></ul>
-          <article class="detail" id="detail" aria-live="polite"></article>
+        <div class="bar" id="space-bar"></div>
+        <ul class="space-list" id="space-list"></ul>
+        <div class="empty" id="space-empty" hidden></div>
+      </section>
+
+      <!-- Clean up -->
+      <section class="view" id="view-cleanup" hidden aria-labelledby="cleanup-title">
+        <header class="page-head">
+          <h1 id="cleanup-title">Clean up</h1>
+          <p class="sub">Remove moves an item to the holding area. Nothing is deleted until you delete it from there.</p>
+        </header>
+        <div class="toolbar" id="cleanup-tools">
+          <input type="search" id="search" placeholder="Filter by app or folder" aria-label="Filter by app or folder">
+          <select id="sort" aria-label="Order">
+            <option value="size">Biggest first</option>
+            <option value="sure">Safest first</option>
+            <option value="old">Oldest first</option>
+            <option value="name">By name</option>
+          </select>
+          <button class="link" id="scope-btn" hidden></button>
         </div>
-        <div class="empty" id="findings-empty" hidden></div>
+        <div class="groups" id="groups"></div>
+        <div class="empty" id="cleanup-empty" hidden></div>
+        <div class="selbar" id="selbar" hidden>
+          <p id="sel-text"></p>
+          <button class="btn btn-quiet" id="sel-clear">Clear</button>
+          <button class="btn btn-primary" id="sel-remove">Remove selected</button>
+        </div>
       </section>
 
       <!-- Holding area -->
-      <section class="view view-holding" id="view-holding" data-view="holding" hidden>
-        <header class="holding-head">
-          <h1 class="title">Holding area</h1>
-          <p class="lede">Items you moved wait here, exactly as they were. Nothing is deleted. Put any of them back and it returns to the folder it came from.</p>
-          <p class="holding-folder"><span id="held-total"></span> <button class="link" id="open-held-folder">Show the folder in File Explorer</button></p>
+      <section class="view" id="view-holding" hidden aria-labelledby="holding-title">
+        <header class="page-head">
+          <h1 id="holding-title">Holding area</h1>
+          <p class="sub" id="holding-sub"></p>
         </header>
-        <ul class="held" id="held-list"></ul>
+        <div class="held-actions" id="held-actions" hidden>
+          <button class="btn btn-danger" id="empty-btn">Delete all for good</button>
+          <button class="link" id="held-folder">Show the folder in File Explorer</button>
+        </div>
+        <ul class="held-list" id="held-list"></ul>
         <div class="empty" id="held-empty" hidden>
           <p class="empty-title">Nothing is in the holding area.</p>
-          <p>When you move an item from Findings, it waits here until you put it back.</p>
+          <p>When you remove something in Clean up, it waits here until you put it back or delete it for good.</p>
         </div>
-        <p class="error" id="held-error" role="alert" hidden></p>
       </section>
     </main>
   </div>
 
-  <dialog class="confirm" id="confirm" aria-labelledby="confirm-title">
+  <dialog class="dialog" id="confirm" aria-labelledby="confirm-title">
     <form method="dialog">
       <h2 id="confirm-title"></h2>
-      <p class="confirm-path" id="confirm-path"></p>
-      <p id="confirm-body"></p>
-      <div class="confirm-actions">
-        <button class="btn btn-quiet" value="cancel" autofocus>Keep it</button>
-        <button class="btn btn-primary" value="move" id="confirm-move">Move to holding area</button>
+      <div class="dialog-body" id="confirm-body"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel">Cancel</button>
+        <button class="btn btn-primary" value="ok" id="confirm-ok"></button>
       </div>
     </form>
   </dialog>
 
   <div class="toast" id="toast" role="status" hidden>
-    <span id="toast-text"></span>
+    <p id="toast-text"></p>
     <button class="link" id="toast-action" hidden></button>
   </div>
+
+  <script src="demo-data.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

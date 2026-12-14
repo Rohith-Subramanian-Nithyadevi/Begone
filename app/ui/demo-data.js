@@ -131,5 +131,84 @@ window.BEGONE_DEMO = (() => {
     ],
   };
 
-  return { report, held };
+  // Drives and a space tree, for the Space screen.
+  const drives = [
+    { root: "C:\\", label: "Windows", total: Math.round(243 * GB), free: Math.round(32.1 * GB), removable: false, system: true },
+    { root: "D:\\", label: "Data", total: Math.round(931 * GB), free: Math.round(402 * GB), removable: false, system: false },
+  ];
+
+  // F: a file; D: a folder whose size is what's inside it. Sizes in GB.
+  const F = (n, gb) => ({ n, s: Math.round(gb * GB), f: 1, file: true });
+  function D(n, kids, opts = {}) {
+    const k = kids.slice().sort((a, b) => b.s - a.s);
+    const l = Math.round((opts.l || 0) * GB);
+    const r = Math.round((opts.r || 0) * GB);
+    const files = opts.files || 0;
+    return {
+      n, k,
+      s: k.reduce((a, c) => a + c.s, 0) + l + r,
+      f: k.reduce((a, c) => a + c.f, 0) + files,
+      ...(l ? { l, lc: opts.lc || 120 } : {}),
+      ...(r ? { r, rc: opts.rc || 300 } : {}),
+    };
+  }
+  const leafDir = (n, gb, files) => ({ n, s: Math.round(gb * GB), f: files || Math.round(gb * 900) });
+  const locked = (n) => ({ n, s: 0, f: 0, x: true });
+
+  function cTree() {
+    return D("C:\\", [
+      D("Windows", [leafDir("WinSxS", 11.8), leafDir("System32", 6.1), leafDir("Installer", 4.4), leafDir("SoftwareDistribution", 2.2), leafDir("SysWOW64", 1.6), leafDir("Fonts", 0.9)], { r: 1.9, rc: 88 }),
+      D("Program Files", [
+        D("Steam", [D("steamapps", [D("common", [leafDir("Hollow Tide", 38), leafDir("Counter Ops", 31.4), leafDir("Skyline Racer", 12.2)], { r: 0.4 }), leafDir("shadercache", 2.1)]), leafDir("bin", 0.6)], { r: 0.3 }),
+        leafDir("Adobe", 7.6), leafDir("Microsoft Office", 4.1), leafDir("NVIDIA Corporation", 2.3), leafDir("Blender Foundation", 1.2),
+      ], { r: 3.4, rc: 64 }),
+      D("Program Files (x86)", [leafDir("Microsoft", 2.8), leafDir("Ubisoft", 1.4)], { r: 1.1 }),
+      D("ProgramData", [leafDir("Package Cache", 3.2), leafDir("Microsoft", 2.4), leafDir("Ubisoft Game Launcher", 1.8)], { r: 0.9 }),
+      D("Users", [
+        D("you", [
+          D("AppData", [
+            D("Local", [leafDir("Temp", 2.6), leafDir("NVIDIA", 3.4), leafDir("Google", 4.8), leafDir("Packages", 5.2), leafDir("OldGame", 2.3), leafDir("CrashDumps", 0.94)], { r: 3.1 }),
+            D("Roaming", [leafDir("discord", 1.6), leafDir("Code", 0.7)], { r: 1.2 }),
+            leafDir("LocalLow", 0.9),
+          ]),
+          D("Downloads", [F("ubuntu-24.04-desktop-amd64.iso", 5.8), F("Setup.exe", 0.4)], { l: 2.2, lc: 341 }),
+          D("Videos", [leafDir("Captures", 9.3)], { l: 1.1, lc: 12 }),
+          leafDir("Documents", 4.9), leafDir("Pictures", 3.7), leafDir("OneDrive", 0.6), leafDir("Desktop", 0.8),
+        ], { l: 0.2, lc: 14 }),
+        locked("Default User"),
+        leafDir("Public", 0.3),
+      ]),
+      F("pagefile.sys", 9.5),
+      F("hiberfil.sys", 6.4),
+      F("swapfile.sys", 0.25),
+      leafDir("$Recycle.Bin", 1.7),
+      leafDir("Windows.old", 0),
+      locked("System Volume Information"),
+      leafDir("Recovery", 0.6),
+      leafDir("XboxGames", 0),
+    ].filter((x) => x.s > 0 || x.x));
+  }
+
+  function dTree() {
+    return D("D:\\", [
+      D("SteamLibrary", [leafDir("steamapps", 210)]),
+      leafDir("Photos", 96),
+      leafDir("Projects", 41.5),
+      leafDir("Backups", 120),
+      leafDir("Movies", 58),
+    ], { l: 1.3, lc: 40 });
+  }
+
+  function space(target) {
+    const drive = drives.find((d) => target.toUpperCase().startsWith(d.root.slice(0, 2))) || drives[0];
+    const isRoot = /^[A-Za-z]:\\?$/.test(target);
+    const tree = isRoot ? (drive.root.startsWith("C") ? cTree() : dTree())
+      : D(target, [leafDir("Installers", 3.2), leafDir("Old projects", 1.4)], { l: 2.2, lc: 341 });
+    return {
+      target, driveTotal: drive.total, driveFree: drive.free, isDriveRoot: isRoot,
+      tree, elapsedMs: 21400, cancelled: false,
+    };
+  }
+
+  return { report, held, drives, space };
 })();

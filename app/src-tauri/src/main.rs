@@ -1,27 +1,34 @@
 //! Begone desktop app.
 //!
-//! The window is a thin layer over the `begone` command-line program:
+//! The window is a layer over the `begone` command-line program and a read-only
+//! space walk:
 //!
-//! * **Scan** runs `begone scan --json <file>` and shows the JSON report.
-//! * **Move to holding area** runs `begone quarantine <path> --yes` for one item
-//!   the user picked and confirmed in the window.
-//! * **Put back** runs `begone restore <id>`.
-//! * **Holding area** is read straight from the holding area's manifest through
-//!   `begone-core` (read-only).
+//! * **Scan** sizes every folder on the drive or folder the user picked
+//!   (`space.rs`, read-only) and, at the same time, runs
+//!   `begone scan --json <file>` to find leftovers, caches and unused apps.
+//! * **Remove** runs `begone quarantine <path> --yes` for each item the user
+//!   picked: it moves to the holding area and can be put back.
+//! * **Put back** runs `begone restore <id>`; **Delete for good** runs
+//!   `begone discard <id> --yes` after the user confirms in the window.
+//! * **Holding area** is read straight from its manifest through `begone-core`.
 //!
 //! Going through the command-line program means every safety rule it enforces
 //! (only items inside the scanned folders, never a link, never a scan root, copy
-//! and verify across drives, never overwrite on restore) applies to the app too,
-//! and the scanner can change without the app having to follow its internals.
-//! Nothing here deletes anything.
+//! and verify across drives, never overwrite on restore) applies to the app too.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod space;
+mod system;
 
 use begone_core::quarantine::{Entry, Quarantine};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tauri::Emitter;
 
 /// Scan settings the window can change. Same meaning as the `begone scan` flags.
 #[derive(Debug, Deserialize)]
@@ -46,10 +53,12 @@ struct AppInfo {
     cli_path: Option<String>,
     cli_version: Option<String>,
     is_windows: bool,
-    /// `BEGONE_AUTOSCAN=1` starts a scan as soon as the window opens, and
-    /// `BEGONE_AUTOSCAN=findings` also opens the Findings screen afterwards. CI
-    /// uses these to take screenshots of a real scan.
+    elevated: bool,
+    /// `BEGONE_AUTOSCAN=1` scans as soon as the window opens and visits every
+    /// screen; `BEGONE_SCAN_TARGET` picks the drive or folder. CI uses these to
+    /// take screenshots of a real scan.
     autoscan: Option<String>,
+    autoscan_target: Option<String>,
 }
 
 /// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
@@ -188,10 +197,190 @@ fn app_info() -> AppInfo {
         cli_path: cli.map(|p| p.display().to_string()),
         cli_version: version,
         is_windows: cfg!(windows),
-        autoscan: std::env::var("BEGONE_AUTOSCAN")
-            .ok()
-            .filter(|v| v == "1" || v == "findings"),
+        elevated: system::elevated(),
+        autoscan: std::env::var("BEGONE_AUTOSCAN").ok().filter(|v| v == "1"),
+        autoscan_target: std::env::var("BEGONE_SCAN_TARGET").ok(),
     }
+}
+
+#[tauri::command]
+fn drives() -> Vec<system::Drive> {
+    system::drives()
+}
+
+/// Let the user choose a folder to size.
+#[tauri::command]
+async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Choose a folder for Begone to size")
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+static SPACE_CANCEL: AtomicBool = AtomicBool::new(false);
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SpaceResult {
+    target: String,
+    /// Size and free space of the drive the target is on.
+    drive_total: Option<u64>,
+    drive_free: Option<u64>,
+    is_drive_root: bool,
+    tree: space::Node,
+    elapsed_ms: u64,
+    cancelled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SpaceProgress {
+    files: u64,
+    bytes: u64,
+}
+
+/// Size every folder under `target`. Read-only. Sends `space-progress` events
+/// while it runs; `cancel_space` stops it early.
+#[tauri::command]
+async fn space_scan(app: tauri::AppHandle, target: String) -> Result<SpaceResult, String> {
+    let path = PathBuf::from(&target);
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(format!("{target} isn't a folder Begone can open."));
+    }
+    SPACE_CANCEL.store(false, Ordering::SeqCst);
+    tauri::async_runtime::spawn_blocking(move || {
+        let started = Instant::now();
+        let is_drive_root = path.parent().is_none();
+        let (drive_total, drive_free) = match system::space_of(&path) {
+            Some((t, f)) => (Some(t), Some(f)),
+            None => (None, None),
+        };
+        let used = drive_total.zip(drive_free).map(|(t, f)| t - f);
+        let files = Arc::new(AtomicU64::new(0));
+        let bytes = Arc::new(AtomicU64::new(0));
+        let done = Arc::new(AtomicBool::new(false));
+        let ticker = {
+            let (files, bytes, done, app) =
+                (files.clone(), bytes.clone(), done.clone(), app.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    let _ = app.emit(
+                        "space-progress",
+                        SpaceProgress {
+                            files: files.load(Ordering::Relaxed),
+                            bytes: bytes.load(Ordering::Relaxed),
+                        },
+                    );
+                }
+            })
+        };
+        let walk = space::Walk {
+            // On a whole drive, list nothing smaller than 1/100,000 of what's used.
+            floor: used
+                .filter(|_| is_drive_root)
+                .map_or(1 << 20, |u| (u / 100_000).max(1 << 20)),
+            files: &files,
+            bytes: &bytes,
+            cancel: &SPACE_CANCEL,
+        };
+        // Listing folders mostly waits on the disk, so many more threads than
+        // cores keep it busy.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(48)
+            .stack_size(8 << 20)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let tree = pool.install(|| space::walk(&path, target.clone(), 0, &walk));
+        done.store(true, Ordering::Relaxed);
+        let _ = ticker.join();
+        log_line(&format!(
+            "space: {} files, {} bytes in {:?}",
+            tree.f,
+            tree.s,
+            started.elapsed()
+        ));
+        Ok(SpaceResult {
+            target,
+            drive_total,
+            drive_free,
+            is_drive_root,
+            tree,
+            elapsed_ms: started.elapsed().as_millis() as u64,
+            cancelled: SPACE_CANCEL.load(Ordering::SeqCst),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn cancel_space() {
+    SPACE_CANCEL.store(true, Ordering::SeqCst);
+}
+
+/// Which of these paths still exist (to drop findings the user removed
+/// elsewhere while the app was in the background).
+#[tauri::command]
+fn paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths
+        .iter()
+        .map(|p| std::fs::symlink_metadata(p).is_ok())
+        .collect()
+}
+
+#[tauri::command]
+fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
+    system::relaunch_elevated()?;
+    app.exit(0);
+    Ok(())
+}
+
+/// Saved app state (last scan, scan history) lives next to the holding area.
+fn state_file(key: &str) -> Result<PathBuf, String> {
+    if !matches!(key, "last-scan" | "history" | "prefs") {
+        return Err(format!("unknown saved item {key}"));
+    }
+    let q = holding_area()?;
+    let dir = q
+        .root()
+        .parent()
+        .map(|p| p.join("App"))
+        .ok_or("no place to save app state")?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(format!("{key}.json")))
+}
+
+#[tauri::command]
+async fn save_state(key: String, value: serde_json::Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = state_file(&key)?;
+        let tmp = path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec(&value).map_err(|e| e.to_string())?;
+        std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn load_state(key: String) -> Result<Option<serde_json::Value>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = state_file(&key)?;
+        match std::fs::read(&path) {
+            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+            Err(_) => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Read-only scan. Returns the report exactly as `begone scan --json` writes it.
@@ -246,24 +435,68 @@ fn held() -> Result<HeldList, String> {
     })
 }
 
-/// Move one item the user confirmed in the window. The program re-checks that
-/// the path is inside the scanned folders and safe to move.
+#[derive(Debug, Deserialize)]
+struct MoveItem {
+    path: String,
+    reason: String,
+}
+
+#[derive(Debug, Serialize)]
+struct Failed {
+    item: String,
+    error: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchResult {
+    done: Vec<String>,
+    failed: Vec<Failed>,
+    held: HeldList,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct BatchProgress {
+    done: usize,
+    total: usize,
+}
+
+/// Move the items the user picked to the holding area, one by one. The program
+/// re-checks each path is inside the scanned folders and safe to move.
 #[tauri::command]
-async fn move_to_holding(path: String, reason: String) -> Result<HeldList, String> {
+async fn move_to_holding(
+    app: tauri::AppHandle,
+    items: Vec<MoveItem>,
+) -> Result<BatchResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let reason = if reason.trim().is_empty() {
-            "moved from the Begone app".to_string()
-        } else {
-            reason
-        };
-        run_cli(&[
-            "quarantine".as_ref(),
-            path.as_ref(),
-            "--yes".as_ref(),
-            "--reason".as_ref(),
-            reason.as_ref(),
-        ])?;
-        held()
+        let total = items.len();
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for (i, item) in items.into_iter().enumerate() {
+            let reason = if item.reason.trim().is_empty() {
+                "moved from the Begone app".to_string()
+            } else {
+                item.reason
+            };
+            match run_cli(&[
+                "quarantine".as_ref(),
+                item.path.as_ref(),
+                "--yes".as_ref(),
+                "--reason".as_ref(),
+                reason.as_ref(),
+            ]) {
+                Ok(_) => done.push(item.path),
+                Err(error) => failed.push(Failed {
+                    item: item.path,
+                    error,
+                }),
+            }
+            let _ = app.emit("batch-progress", BatchProgress { done: i + 1, total });
+        }
+        Ok(BatchResult {
+            done,
+            failed,
+            held: held()?,
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -279,44 +512,38 @@ async fn put_back(id: String) -> Result<HeldList, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Open File Explorer with the item selected (or the folder itself).
+/// Delete held items for good, after the user confirmed in the window.
 #[tauri::command]
-fn show_in_explorer(path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    if !p.exists() {
-        return Err(format!("{path} isn't there any more."));
-    }
-    #[cfg(windows)]
-    {
-        let mut arg = std::ffi::OsString::from("/select,");
-        arg.push(&p);
-        Command::new("explorer.exe")
-            .arg(arg)
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("File Explorer is only available on Windows.".into())
-    }
+async fn delete_for_good(app: tauri::AppHandle, ids: Vec<String>) -> Result<BatchResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let total = ids.len();
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for (i, id) in ids.into_iter().enumerate() {
+            match run_cli(&["discard".as_ref(), id.as_ref(), "--yes".as_ref()]) {
+                Ok(_) => done.push(id),
+                Err(error) => failed.push(Failed { item: id, error }),
+            }
+            let _ = app.emit("batch-progress", BatchProgress { done: i + 1, total });
+        }
+        Ok(BatchResult {
+            done,
+            failed,
+            held: held()?,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
-/// Open Settings > Apps > Installed apps, where uninstallers run properly.
+/// Open the folder in File Explorer, or show the file selected in its folder.
+#[tauri::command]
+fn show_in_explorer(path: String) -> Result<(), String> {
+    system::open_in_explorer(Path::new(&path))
+}
+
 #[tauri::command]
 fn open_apps_settings() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        Command::new("explorer.exe")
-            .arg("ms-settings:appsfeatures")
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("Apps settings are only available on Windows.".into())
-    }
+    system::open_apps_settings()
 }
 
 /// Save a PNG of what the window shows to `BEGONE_CAPTURE_DIR\<name>.png`.
@@ -415,6 +642,7 @@ fn capture_webview(webview: tauri::webview::PlatformWebview, path: PathBuf, name
 fn main() {
     log_line("app started");
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             #[cfg(windows)]
             if std::env::var_os("BEGONE_LOG").is_some() {
@@ -434,10 +662,19 @@ fn main() {
             log_event,
             capture,
             app_info,
+            drives,
+            pick_folder,
+            space_scan,
+            cancel_space,
+            paths_exist,
+            restart_as_admin,
+            save_state,
+            load_state,
             scan,
             held,
             move_to_holding,
             put_back,
+            delete_for_good,
             show_in_explorer,
             open_apps_settings
         ])
