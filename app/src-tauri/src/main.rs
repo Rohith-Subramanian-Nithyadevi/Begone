@@ -142,6 +142,26 @@ fn holding_area() -> Result<Quarantine, String> {
     Quarantine::open(base.join("Quarantine")).map_err(|e| e.to_string())
 }
 
+/// When `BEGONE_LOG` names a file, append one line to it. Used by CI to check
+/// that the window loaded and the scan ran; does nothing otherwise.
+fn log_line(line: &str) {
+    if let Some(p) = std::env::var_os("BEGONE_LOG") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+        {
+            let _ = writeln!(f, "{line}");
+        }
+    }
+}
+
+#[tauri::command]
+fn log_event(message: String) {
+    log_line(&format!("ui: {message}"));
+}
+
 #[tauri::command]
 fn app_info() -> AppInfo {
     let cli = cli_path();
@@ -290,7 +310,11 @@ fn open_apps_settings() -> Result<(), String> {
 
 fn main() {
     tauri::Builder::default()
+        .on_page_load(|_, payload| {
+            log_line(&format!("page {:?}: {}", payload.event(), payload.url()));
+        })
         .invoke_handler(tauri::generate_handler![
+            log_event,
             app_info,
             scan,
             held,

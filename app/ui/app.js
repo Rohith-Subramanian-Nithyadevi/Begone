@@ -55,6 +55,11 @@
     return demoCalls[name](args);
   }
 
+  // Lines for CI's check that the window works (written only when BEGONE_LOG is set).
+  const logEvent = (message) => { if (inApp) tauri.core.invoke("log_event", { message }).catch(() => {}); };
+  window.addEventListener("error", (e) => logEvent(`error: ${e.message} at ${e.filename}:${e.lineno}`));
+  window.addEventListener("unhandledrejection", (e) => logEvent(`error: ${e.reason}`));
+
   // ---------- State ----------
 
   const state = {
@@ -221,9 +226,11 @@
       state.report = await call("scan", { options });
       state.selected = null;
       renderSummary();
+      logEvent(`scan finished: ${state.report.findings.length} findings`);
     } catch (e) {
       $("scan-error").textContent = e.message;
       $("scan-error").hidden = false;
+      logEvent(`scan failed: ${e.message}`);
     } finally {
       state.busy = false;
       $("scan-btn").disabled = false;
@@ -542,6 +549,7 @@
   // ---------- Start ----------
 
   async function start() {
+    logEvent("window started");
     const status = $("rail-status");
     let info = null;
     try {
@@ -562,6 +570,7 @@
     if (info && info.autoscan) {
       await runScan();
       if (info.autoscan === "findings" && state.report) show("findings");
+      logEvent(`showing ${document.querySelector(".nav-item[aria-current]").dataset.view}`);
     }
 
     // For screenshots: ?view=findings or ?view=holding opens that screen with example data.
