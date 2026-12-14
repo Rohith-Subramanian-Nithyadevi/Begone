@@ -1,6 +1,7 @@
-//! The holding area. Begone never deletes what it finds: the user picks an
-//! item, Begone moves it here and writes down where it came from, and
-//! `restore` puts it back exactly where it was.
+//! The holding area. Begone never deletes what it finds on its own: the user
+//! picks an item, Begone moves it here and writes down where it came from, and
+//! `restore` puts it back exactly where it was. `discard` deletes a held item
+//! for good, only when the user asks.
 //!
 //! Layout:
 //! ```text
@@ -262,6 +263,34 @@ impl Quarantine {
         self.save(&entries)?;
         Ok(entry)
     }
+
+    /// Delete a held item for good, freeing its space. Only ever removes the
+    /// item's own slot inside the holding area; there is no undo.
+    pub fn discard(&self, id: &str) -> Result<Entry> {
+        let mut entries = self.entries()?;
+        let pos = entries
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or_else(|| Error::UnknownId(id.into()))?;
+        let entry = entries[pos].clone();
+        let items = self.root.join("items");
+        let slot = entry
+            .stored
+            .parent()
+            .filter(|s| s.parent() == Some(items.as_path()))
+            .ok_or_else(|| Error::Refused("held item is not in the holding area".into()))?;
+        if fs::symlink_metadata(slot).is_ok() {
+            if fs::symlink_metadata(slot)?.file_type().is_symlink() {
+                return Err(Error::Refused(
+                    "links and junctions are never deleted".into(),
+                ));
+            }
+            fs::remove_dir_all(slot)?;
+        }
+        entries.remove(pos);
+        self.save(&entries)?;
+        Ok(entry)
+    }
 }
 
 #[cfg(test)]
@@ -294,6 +323,34 @@ mod tests {
         assert_eq!(back.original, target);
         assert_eq!(fs::read(target.join("sub/a.bin")).unwrap(), b"hello");
         assert!(q.entries().unwrap().is_empty());
+    }
+
+    #[test]
+    fn discard_deletes_only_the_held_slot() {
+        let d = tempfile::tempdir().unwrap();
+        let scan_root = d.path().join("AppData");
+        let target = scan_root.join("OldCache");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("a.bin"), b"12345").unwrap();
+        fs::write(scan_root.join("keep.txt"), b"keep").unwrap();
+        let q = Quarantine::open(d.path().join("hold")).unwrap();
+        let e = q
+            .put(
+                &target,
+                std::slice::from_ref(&scan_root),
+                "cache",
+                1_700_000_000,
+            )
+            .unwrap();
+
+        let gone = q.discard(&e.id).unwrap();
+        assert_eq!(gone.id, e.id);
+        assert!(!e.stored.exists());
+        assert!(!e.stored.parent().unwrap().exists());
+        assert!(d.path().join("hold/items").exists());
+        assert!(scan_root.join("keep.txt").exists());
+        assert!(q.entries().unwrap().is_empty());
+        assert!(matches!(q.discard(&e.id), Err(Error::UnknownId(_))));
     }
 
     #[test]
