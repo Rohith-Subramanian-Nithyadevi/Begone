@@ -18,8 +18,13 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod memory;
+mod privacy;
+mod search;
 mod space;
+mod startup;
 mod system;
+mod usb;
 
 use begone_core::quarantine::{Entry, Quarantine};
 use serde::{Deserialize, Serialize};
@@ -342,11 +347,8 @@ fn restart_as_admin(app: tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Saved app state (last scan, scan history) lives next to the holding area.
-fn state_file(key: &str) -> Result<PathBuf, String> {
-    if !matches!(key, "last-scan" | "history" | "prefs") {
-        return Err(format!("unknown saved item {key}"));
-    }
+/// Where the app keeps its own files: `App` next to the holding area.
+fn app_dir() -> Result<PathBuf, String> {
     let q = holding_area()?;
     let dir = q
         .root()
@@ -354,7 +356,15 @@ fn state_file(key: &str) -> Result<PathBuf, String> {
         .map(|p| p.join("App"))
         .ok_or("no place to save app state")?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join(format!("{key}.json")))
+    Ok(dir)
+}
+
+/// Saved app state (last scan, scan history, settings, changes made).
+fn state_file(key: &str) -> Result<PathBuf, String> {
+    if !matches!(key, "last-scan" | "history" | "prefs" | "changes") {
+        return Err(format!("unknown saved item {key}"));
+    }
+    Ok(app_dir()?.join(format!("{key}.json")))
 }
 
 #[tauri::command]
@@ -639,11 +649,257 @@ fn capture_webview(webview: tauri::webview::PlatformWebview, path: PathBuf, name
     }
 }
 
+// ---------------------------------------------------------------- Fetch (search)
+
+/// Fixed drives, the ones Fetch indexes.
+fn search_roots() -> Vec<String> {
+    let roots: Vec<String> = system::drives()
+        .into_iter()
+        .filter(|d| !d.removable)
+        .map(|d| d.root)
+        .collect();
+    if let Ok(only) = std::env::var("BEGONE_SEARCH_ROOTS") {
+        return only.split(';').map(str::to_string).collect();
+    }
+    roots
+}
+
+fn start_menu_apps() -> Vec<search::App> {
+    system::powershell(
+        "ConvertTo-Json -InputObject @(Get-StartApps | Select-Object Name, AppID) -Compress",
+    )
+    .ok()
+    .and_then(|j| serde_json::from_str(&j).ok())
+    .unwrap_or_default()
+}
+
+#[tauri::command]
+fn search_start(force: bool) -> search::Status {
+    search::start(search_roots(), force, start_menu_apps);
+    search::status()
+}
+
+#[tauri::command]
+fn search_status() -> search::Status {
+    search::status()
+}
+
+#[tauri::command]
+async fn search_query(query: String, kind: search::Kind) -> Result<search::Results, String> {
+    tauri::async_runtime::spawn_blocking(move || search::search(&query, kind, 80))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    system::open_path(Path::new(&path))
+}
+
+#[tauri::command]
+fn open_app(id: String) -> Result<(), String> {
+    if !search::known_app(&id) {
+        return Err("That app isn't in the Start menu list.".into());
+    }
+    system::open_app(&id)
+}
+
+// ---------------------------------------------------------------- Pen drives
+
+#[tauri::command]
+async fn usb_list() -> Result<Vec<usb::Disk>, String> {
+    tauri::async_runtime::spawn_blocking(usb::list)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn usb_format(
+    app: tauri::AppHandle,
+    request: usb::FormatRequest,
+) -> Result<Vec<usb::Disk>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        log_line(&format!(
+            "usb: {} disk {} as {:?}",
+            if request.repair { "repair" } else { "format" },
+            request.number,
+            request.fs
+        ));
+        let step = |s: &str| {
+            let _ = app.emit("usb-step", s.to_string());
+        };
+        let r = usb::format(&request, &step);
+        log_line(&format!("usb: result {:?}", r.as_ref().map(|d| d.len())));
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- Memory
+
+#[tauri::command]
+async fn memory_snapshot() -> Result<memory::Snapshot, String> {
+    tauri::async_runtime::spawn_blocking(memory::snapshot)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn memory_end(key: String) -> Result<u32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = memory::end_app(&key);
+        log_line(&format!("memory: end {key}: {r:?}"));
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn start_program(path: String) -> Result<(), String> {
+    system::start_program(Path::new(&path))
+}
+
+// ---------------------------------------------------------------- Startup
+
+#[tauri::command]
+async fn startup_list() -> Result<Vec<startup::Item>, String> {
+    let dir = app_dir()?;
+    tauri::async_runtime::spawn_blocking(move || startup::list(&dir))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn startup_set(id: String, enabled: bool) -> Result<startup::Item, String> {
+    let dir = app_dir()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = startup::set(&dir, &id, enabled);
+        log_line(&format!(
+            "startup: {id} -> {enabled}: {:?}",
+            r.as_ref().map(|i| i.enabled)
+        ));
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// ---------------------------------------------------------------- Privacy
+
+#[tauri::command]
+fn privacy_list() -> Vec<privacy::Device> {
+    privacy::devices()
+}
+
+#[tauri::command]
+fn privacy_set(switch: privacy::Switch) -> Result<Vec<privacy::Device>, String> {
+    let r = privacy::set(&switch);
+    log_line(&format!("privacy: {switch:?}: {}", r.is_ok()));
+    r
+}
+
+// ---------------------------------------------------------------- Begone's own data
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StoredItem {
+    id: &'static str,
+    bytes: u64,
+}
+
+fn folder_size(dir: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => folder_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map(|m| m.len()).unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+fn webview_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    use tauri::Manager;
+    app.path()
+        .app_local_data_dir()
+        .ok()
+        .map(|d| d.join("EBWebView"))
+}
+
+fn file_len(key: &str) -> u64 {
+    state_file(key)
+        .ok()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .map_or(0, |m| m.len())
+}
+
+#[tauri::command]
+fn storage_info(app: tauri::AppHandle) -> Vec<StoredItem> {
+    vec![
+        StoredItem {
+            id: "scans",
+            bytes: file_len("last-scan") + file_len("history"),
+        },
+        StoredItem {
+            id: "search",
+            bytes: search::memory_bytes(),
+        },
+        StoredItem {
+            id: "webview",
+            bytes: webview_dir(&app).map_or(0, |d| folder_size(&d)),
+        },
+        StoredItem {
+            id: "changes",
+            bytes: file_len("changes"),
+        },
+        StoredItem {
+            id: "prefs",
+            bytes: file_len("prefs"),
+        },
+    ]
+}
+
+/// Clear some of Begone's own data. Never touches the holding area.
+#[tauri::command]
+fn storage_clear(window: tauri::WebviewWindow, what: String) -> Result<(), String> {
+    let remove = |key: &str| -> Result<(), String> {
+        match std::fs::remove_file(state_file(key)?) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()),
+            _ => Ok(()),
+        }
+    };
+    log_line(&format!("storage: clear {what}"));
+    match what.as_str() {
+        "scans" => {
+            remove("last-scan")?;
+            remove("history")
+        }
+        "search" => {
+            search::clear();
+            Ok(())
+        }
+        "webview" => window.clear_all_browsing_data().map_err(|e| e.to_string()),
+        "changes" => remove("changes"),
+        "prefs" => remove("prefs"),
+        _ => Err("Unknown item.".into()),
+    }
+}
+
 fn main() {
     log_line("app started");
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // With administrator rights the file table can be read in seconds,
+            // so Fetch is ready before it's opened. Without them, it starts
+            // listing folders when Fetch is first opened.
+            if system::elevated() && std::env::var_os("BEGONE_AUTOSCAN").is_none() {
+                search::start(search_roots(), false, start_menu_apps);
+            }
             #[cfg(windows)]
             if std::env::var_os("BEGONE_LOG").is_some() {
                 use tauri::Manager;
@@ -676,7 +932,23 @@ fn main() {
             put_back,
             delete_for_good,
             show_in_explorer,
-            open_apps_settings
+            open_apps_settings,
+            search_start,
+            search_status,
+            search_query,
+            open_path,
+            open_app,
+            usb_list,
+            usb_format,
+            memory_snapshot,
+            memory_end,
+            start_program,
+            startup_list,
+            startup_set,
+            privacy_list,
+            privacy_set,
+            storage_info,
+            storage_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running Begone");
