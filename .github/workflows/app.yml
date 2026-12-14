@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3]
   pull_request:
   workflow_dispatch:
 
@@ -26,8 +26,23 @@ jobs:
       - name: Lint
         run: cargo clippy --manifest-path app/src-tauri/Cargo.toml --release -- -D warnings
 
-      - name: Test the app's space walk
-        run: cargo test --release --manifest-path app/src-tauri/Cargo.toml
+      # A 256 MB virtual disk stands in for a pen drive, so formatting and
+      # repair are tested for real without touching the runner's own disks.
+      - name: Make a virtual disk to test formatting on
+        shell: pwsh
+        run: |
+          $vhd = Join-Path $env:RUNNER_TEMP "begone-test.vhdx"
+          $script = Join-Path $env:RUNNER_TEMP "vhd.txt"
+          "create vdisk file=`"$vhd`" maximum=256 type=expandable`r`nattach vdisk" | Set-Content -Encoding ascii $script
+          diskpart /s $script
+          Get-Disk | Format-Table Number, FriendlyName, BusType, PartitionStyle, Size
+
+      - name: Test the app (search index on C:, formatting the virtual disk, updates)
+        env:
+          BEGONE_TEST_SEARCH: "1"
+          BEGONE_TEST_VHD: "1"
+          BEGONE_TEST_UPDATE: "1"
+        run: cargo test --release --manifest-path app/src-tauri/Cargo.toml -- --nocapture --test-threads=1
 
       - name: Build the scanner
         run: cargo build --release -p begone-cli
@@ -42,6 +57,8 @@ jobs:
           Copy-Item target/release/begone.exe dist/
           Copy-Item app/src-tauri/target/release/begone-app.exe dist/begone-app.exe
           Get-ChildItem dist | Format-Table Name, Length
+          # The same zip a release carries, to check its layout.
+          Compress-Archive -Path dist/* -DestinationPath Begone-windows-x64.zip -Force
 
       # Opens the real app on the runner, lets it scan the runner (read-only), and
       # has it save a picture of each screen. It sizes all of C: and checks for
@@ -49,17 +66,18 @@ jobs:
       # or the scan doesn't finish.
       - name: Open the app, scan, and take screenshots
         shell: pwsh
-        timeout-minutes: 12
+        timeout-minutes: 20
         env:
           BEGONE_HOME: ${{ runner.temp }}\begone-home
           BEGONE_LOG: ${{ runner.temp }}\begone-app.log
           BEGONE_CAPTURE_DIR: ${{ github.workspace }}\screenshots
           BEGONE_AUTOSCAN: "1"
           BEGONE_SCAN_TARGET: C:\
+          BEGONE_ALLOW_VHD: "1"
         run: |
           New-Item -ItemType Directory -Force screenshots | Out-Null
           $app = Start-Process dist/begone-app.exe -PassThru
-          $deadline = (Get-Date).AddMinutes(10)
+          $deadline = (Get-Date).AddMinutes(17)
           while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 5
             if ($app.HasExited) { break }
@@ -75,7 +93,11 @@ jobs:
           if (-not $alive) { throw "The app closed by itself (exit code $($app.ExitCode))." }
           if ($log -notmatch "ui: window started") { throw "The window's page never started." }
           if ($log -match "ui: error|ui: scan failed") { throw "The page reported a problem (see the log above)." }
-          if ($log -notmatch "ui: scan finished") { throw "The scan didn't finish within 10 minutes." }
+          if ($log -notmatch "ui: scan finished") { throw "The scan didn't finish." }
+          if ($log -notmatch "ui: done") { throw "The app didn't reach every screen." }
+          if ($log -notmatch "ui: fetch [1-9]\d* hits") { throw "Fetch found nothing for notepad." }
+          if ($log -notmatch "ui: memory [1-9]") { throw "Memory listed no apps." }
+          if ($log -notmatch "ui: usb format worked") { throw "Formatting the virtual disk from the window didn't work." }
 
       # Also prints each screenshot into the log as base64 JPEG lines, so it can be
       # read where artifact downloads aren't available.
