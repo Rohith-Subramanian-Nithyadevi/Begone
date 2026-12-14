@@ -20,7 +20,7 @@ mod windows;
 #[command(
     name = "begone",
     version,
-    about = "Context-aware storage cleaner for Windows. Explains every finding; never deletes."
+    about = "Context-aware storage cleaner for Windows. Explains every finding; deletes only what you discard from the holding area."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -73,6 +73,13 @@ enum Command {
     },
     /// Put a held item back where it came from.
     Restore { id: String },
+    /// Delete a held item for good, so its space comes back. Cannot be undone.
+    Discard {
+        id: String,
+        /// Skip the confirmation question.
+        #[arg(long)]
+        yes: bool,
+    },
     /// List what is in the holding area.
     Held,
     /// Check that Begone can read Windows Prefetch files. Read-only.
@@ -290,6 +297,30 @@ fn main() -> Result<()> {
         Command::Restore { id } => {
             let e = holding_area()?.restore(&id)?;
             println!("Put back {}", e.original.display());
+        }
+        Command::Discard { id, yes } => {
+            let q = holding_area()?;
+            let entry = q
+                .entries()?
+                .into_iter()
+                .find(|e| e.id == id)
+                .with_context(|| format!("no held item with id {id}"))?;
+            if !yes
+                && !confirm(&format!(
+                    "Delete {} ({}) for good? This cannot be undone.",
+                    entry.original.display(),
+                    human_bytes(entry.size_bytes)
+                ))?
+            {
+                println!("Kept it.");
+                return Ok(());
+            }
+            let e = q.discard(&id)?;
+            println!(
+                "Deleted {} for good; {} freed.",
+                e.original.display(),
+                human_bytes(e.size_bytes)
+            );
         }
         Command::Held => {
             let q = holding_area()?;

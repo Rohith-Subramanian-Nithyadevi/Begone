@@ -17,8 +17,9 @@ Begone puts the pieces together:
 | Is this a cache? | A small classifier over folder names, file types, machine-generated file names, folder shape, and whether the folder **came back after being removed** |
 | Is it safe? | Every finding has a plain-language reason, a confidence, and warnings (saves, portable apps, near-miss owners) |
 
-And it **never deletes**. You choose an item, Begone moves it to a holding area, and
-`begone restore` puts it back exactly where it was.
+And it **never deletes on its own**. You choose an item, Begone moves it to a holding area, and
+`begone restore` puts it back exactly where it was. Space comes back only when you delete a held
+item for good with `begone discard <id>`.
 
 ```
 [2de32619c744] Leftover     2.3 GB   85%  C:\Users\you\AppData\Local\OldGame
