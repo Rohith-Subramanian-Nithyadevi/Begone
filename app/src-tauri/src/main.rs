@@ -46,9 +46,10 @@ struct AppInfo {
     cli_path: Option<String>,
     cli_version: Option<String>,
     is_windows: bool,
-    /// `BEGONE_AUTOSCAN=1` starts a scan as soon as the window opens (used by CI
-    /// to take a screenshot of a real scan).
-    autoscan: bool,
+    /// `BEGONE_AUTOSCAN=1` starts a scan as soon as the window opens, and
+    /// `BEGONE_AUTOSCAN=findings` also opens the Findings screen afterwards. CI
+    /// uses these to take screenshots of a real scan.
+    autoscan: Option<String>,
 }
 
 /// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
@@ -156,7 +157,9 @@ fn app_info() -> AppInfo {
         cli_path: cli.map(|p| p.display().to_string()),
         cli_version: version,
         is_windows: cfg!(windows),
-        autoscan: std::env::var_os("BEGONE_AUTOSCAN").is_some_and(|v| v == "1"),
+        autoscan: std::env::var("BEGONE_AUTOSCAN")
+            .ok()
+            .filter(|v| v == "1" || v == "findings"),
     }
 }
 
