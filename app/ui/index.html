@@ -17,11 +17,26 @@
         </svg>
         <span>Begone</span>
       </div>
+      <button class="fetch-launch nav-item" data-view="fetch" title="Search files and apps (Ctrl+K)">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+        <span>Fetch</span><kbd>Ctrl K</kbd>
+      </button>
+      <p class="nav-group">Storage</p>
       <ul class="nav">
         <li><button class="nav-item" data-view="overview" aria-current="page">Overview</button></li>
         <li><button class="nav-item" data-view="space">Space<span class="nav-note" id="nav-space"></span></button></li>
         <li><button class="nav-item" data-view="cleanup">Clean up<span class="nav-note" id="nav-cleanup"></span></button></li>
         <li><button class="nav-item" data-view="holding">Holding area<span class="nav-note" id="nav-holding"></span></button></li>
+      </ul>
+      <p class="nav-group">This PC</p>
+      <ul class="nav">
+        <li><button class="nav-item" data-view="memory">Memory<span class="nav-note" id="nav-memory"></span></button></li>
+        <li><button class="nav-item" data-view="startup">Startup<span class="nav-note" id="nav-startup"></span></button></li>
+        <li><button class="nav-item" data-view="privacy">Mic and camera<span class="nav-note live-dot" id="nav-privacy"></span></button></li>
+        <li><button class="nav-item" data-view="usb">Pen drives<span class="nav-note" id="nav-usb"></span></button></li>
+      </ul>
+      <ul class="nav nav-end">
+        <li><button class="nav-item" data-view="settings">Settings<span class="nav-note" id="nav-settings"></span></button></li>
       </ul>
       <div class="rail-foot">
         <p class="rights" id="rights"></p>
@@ -201,6 +216,102 @@
           <p>When you remove something in Clean up, it waits here until you put it back or delete it for good.</p>
         </div>
       </section>
+
+      <!-- Fetch: find files, folders and apps -->
+      <section class="view view-fetch" id="view-fetch" hidden aria-labelledby="fetch-title">
+        <h1 class="sr-only" id="fetch-title">Fetch</h1>
+        <div class="fetch-box">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <input type="search" id="fetch-q" placeholder="Find a file, folder or app" aria-label="Find a file, folder or app" autocomplete="off" spellcheck="false">
+          <span class="fetch-time" id="fetch-time" aria-live="polite"></span>
+        </div>
+        <div class="chips" id="fetch-kinds" role="radiogroup" aria-label="Kind of file"></div>
+        <div class="fetch-status" id="fetch-status"></div>
+        <ul class="app-hits" id="fetch-apps" aria-label="Apps"></ul>
+        <ul class="hits" id="fetch-hits" role="listbox" aria-label="Files and folders"></ul>
+        <div class="empty" id="fetch-empty" hidden></div>
+      </section>
+
+      <!-- Memory -->
+      <section class="view" id="view-memory" hidden aria-labelledby="memory-title">
+        <header class="page-head">
+          <div class="space-title-row">
+            <h1 id="memory-title">Memory</h1>
+            <p class="space-total" id="mem-total"></p>
+          </div>
+          <p class="sub">What each app holds in RAM right now, refreshed every two seconds. Begone flags apps that sit in the background without you using them.</p>
+        </header>
+        <div class="bar bar-lg mem-bar" id="mem-bar"></div>
+        <ul class="legend" id="mem-legend"></ul>
+        <div class="flagged" id="mem-flagged" hidden></div>
+        <div id="mem-groups"></div>
+      </section>
+
+      <!-- Startup -->
+      <section class="view" id="view-startup" hidden aria-labelledby="startup-title">
+        <header class="page-head">
+          <h1 id="startup-title">Startup</h1>
+          <p class="sub" id="startup-sub">Everything that starts when you sign in, including what Windows’ own Startup settings don’t show.</p>
+        </header>
+        <div id="startup-groups"></div>
+        <div class="empty" id="startup-empty" hidden></div>
+      </section>
+
+      <!-- Mic and camera -->
+      <section class="view" id="view-privacy" hidden aria-labelledby="privacy-title">
+        <header class="page-head">
+          <h1 id="privacy-title">Mic and camera</h1>
+          <p class="sub">Apps that have used your microphone or camera, from Windows’ own records. Turn access off for any of them, or for everything.</p>
+        </header>
+        <div class="devices" id="devices"></div>
+      </section>
+
+      <!-- Pen drives -->
+      <section class="view" id="view-usb" hidden aria-labelledby="usb-title">
+        <header class="page-head">
+          <div class="space-title-row">
+            <h1 id="usb-title">Pen drives</h1>
+            <button class="btn btn-sm" id="usb-refresh">Look again</button>
+          </div>
+          <p class="sub">Format a USB stick or memory card, or repair one Windows can’t open. Begone only lists removable drives, never your PC’s own disks.</p>
+        </header>
+        <div class="rights-note" id="usb-rights" hidden>
+          <p>Formatting needs administrator rights. You can look at your drives without them.</p>
+          <button class="btn" id="usb-admin">Restart as administrator</button>
+        </div>
+        <div class="disks" id="disks"></div>
+        <div class="empty" id="usb-empty" hidden></div>
+      </section>
+
+      <!-- Settings -->
+      <section class="view" id="view-settings" hidden aria-labelledby="settings-title">
+        <header class="page-head">
+          <h1 id="settings-title">Settings</h1>
+        </header>
+        <section class="panel" aria-labelledby="upd-title">
+          <div class="panel-head">
+            <h2 id="upd-title">Updates</h2>
+            <button class="btn" id="upd-check">Check for updates</button>
+          </div>
+          <div id="upd-body"><p class="fine" id="upd-version"></p></div>
+        </section>
+        <section class="panel" aria-labelledby="data-title">
+          <div class="panel-head">
+            <h2 id="data-title">Begone’s own data</h2>
+            <p class="fine" id="data-total"></p>
+          </div>
+          <p class="sub">What Begone keeps for itself. Clearing these never touches your files or the holding area.</p>
+          <ul class="data-list" id="data-list"></ul>
+        </section>
+        <section class="panel" aria-labelledby="changes-title">
+          <div class="panel-head">
+            <h2 id="changes-title">Changes Begone made</h2>
+          </div>
+          <p class="sub">Apps ended, startup items and mic or camera access turned off or on. Undo any of them here.</p>
+          <ul class="changes" id="changes"></ul>
+          <p class="fine" id="changes-empty" hidden>Nothing yet.</p>
+        </section>
+      </section>
     </main>
   </div>
 
@@ -215,6 +326,41 @@
     </form>
   </dialog>
 
+  <dialog class="dialog dialog-format" id="fmt" aria-labelledby="fmt-title">
+    <form method="dialog" id="fmt-form">
+      <h2 id="fmt-title"></h2>
+      <div class="dialog-body">
+        <p class="fmt-drive" id="fmt-drive"></p>
+        <p id="fmt-what"></p>
+        <div class="fmt-grid" id="fmt-fields">
+          <label>File system
+            <select id="fmt-fs">
+              <option value="exFAT">exFAT (works on Windows, Mac, TVs, cameras)</option>
+              <option value="FAT32">FAT32 (older devices, files up to 4 GB)</option>
+              <option value="NTFS">NTFS (Windows only)</option>
+            </select>
+          </label>
+          <label>Name
+            <input id="fmt-label" maxlength="32" value="PEN DRIVE" autocomplete="off" spellcheck="false">
+          </label>
+          <label class="check">
+            <input type="checkbox" id="fmt-full">
+            <span>Full format<small>Writes over every part of the drive. Much slower, and finds bad spots.</small></span>
+          </label>
+          <label class="erase">Type <b>ERASE</b> to wipe everything on this drive
+            <input id="fmt-typed" autocomplete="off" spellcheck="false" aria-describedby="fmt-drive">
+          </label>
+        </div>
+        <ol class="steps" id="fmt-steps" hidden aria-live="polite"></ol>
+        <p class="error" id="fmt-error" hidden role="alert"></p>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" id="fmt-cancel">Cancel</button>
+        <button class="btn btn-danger" id="fmt-go" type="button" disabled></button>
+      </div>
+    </form>
+  </dialog>
+
   <div class="toast" id="toast" role="status" hidden>
     <p id="toast-text"></p>
     <button class="link" id="toast-action" hidden></button>
@@ -222,5 +368,6 @@
 
   <script src="demo-data.js"></script>
   <script src="app.js"></script>
+  <script src="tools.js"></script>
 </body>
 </html>

@@ -196,3 +196,136 @@ pub fn open_apps_settings() -> Result<(), String> {
         Err("Apps settings are only available on Windows.".into())
     }
 }
+
+/// Run a PowerShell script (passed on standard input, so nothing in it needs
+/// quoting for a command line) and return what it printed. No console window.
+pub fn powershell(script: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        use std::io::Write;
+        use std::os::windows::process::CommandExt;
+        use std::process::Stdio;
+        let mut child = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "-",
+            ])
+            .creation_flags(0x0800_0000)
+            // Started from PowerShell 7, the inherited module path points at
+            // PowerShell 7's own modules, which Windows PowerShell can't load
+            // (Get-FileHash, Expand-Archive and others go missing).
+            .env_remove("PSModulePath")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("Couldn't start PowerShell: {e}"))?;
+        {
+            let mut stdin = child.stdin.take().ok_or("no stdin")?;
+            let full = format!(
+                "$ProgressPreference='SilentlyContinue'\n[Console]::OutputEncoding=[Text.Encoding]::UTF8\n{script}\n"
+            );
+            stdin
+                .write_all(full.as_bytes())
+                .map_err(|e| e.to_string())?;
+        }
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if out.status.success() {
+            Ok(stdout)
+        } else {
+            let err = String::from_utf8_lossy(&out.stderr);
+            let first = err
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("PowerShell stopped with an error.");
+            Err(first.trim_start_matches("Exception: ").to_string())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = script;
+        Err("This is a Windows feature.".into())
+    }
+}
+
+/// Start a program the user picked again (after ending it). Only `.exe` files.
+pub fn start_program(path: &Path) -> Result<(), String> {
+    let is_exe = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    if !is_exe || !path.is_file() {
+        return Err(format!(
+            "{} can't be started again from here.",
+            path.display()
+        ));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // DETACHED_PROCESS: the program doesn't belong to Begone's window.
+        Command::new(path)
+            .creation_flags(0x0000_0008)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Starting programs is a Windows feature.".into())
+    }
+}
+
+/// Open a file or folder the way double-clicking it in File Explorer would.
+pub fn open_path(path: &Path) -> Result<(), String> {
+    std::fs::symlink_metadata(path)
+        .map_err(|_| format!("{} isn't there any more.", path.display()))?;
+    #[cfg(windows)]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        // SAFETY: valid strings for the duration of the call.
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &HSTRING::from(path.as_os_str()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        if r.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err(format!("Windows couldn't open {}.", path.display()))
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Opening files is a Windows feature.".into())
+    }
+}
+
+/// Open a Start menu app by its app ID (works for Store apps too).
+pub fn open_app(id: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(format!("shell:AppsFolder\\{id}"))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = id;
+        Err("Opening apps is a Windows feature.".into())
+    }
+}

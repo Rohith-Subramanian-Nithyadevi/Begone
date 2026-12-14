@@ -413,7 +413,10 @@
 
   // ---------- Navigation ----------
 
+  // Screens added by tools.js: { render, enter, leave }.
+  const extraViews = {};
   function show(view) {
+    if (state.view !== view && extraViews[state.view] && extraViews[state.view].leave) extraViews[state.view].leave();
     state.view = view;
     for (const v of document.querySelectorAll(".view")) v.hidden = v.id !== `view-${view}`;
     for (const b of document.querySelectorAll(".nav-item")) {
@@ -422,6 +425,7 @@
     }
     $("main").scrollTop = 0;
     render();
+    if (extraViews[view] && extraViews[view].enter) extraViews[view].enter();
   }
   for (const b of document.querySelectorAll(".nav-item")) b.addEventListener("click", () => show(b.dataset.view));
 
@@ -431,6 +435,7 @@
     if (state.view === "space") renderSpace();
     if (state.view === "cleanup") renderCleanup();
     if (state.view === "holding") renderHeld();
+    if (extraViews[state.view] && extraViews[state.view].render) extraViews[state.view].render();
   }
 
   function renderRail() {
@@ -1176,7 +1181,7 @@
       state.info = await call("app_info");
       if (state.info.demo) status.textContent = "Example data. Open the app on Windows to scan this PC.";
       else if (!state.info.cliPath) { status.textContent = "The scanner (begone.exe) isn’t next to the app."; status.classList.add("bad"); }
-      else status.textContent = state.info.cliVersion ? `Scanner ${state.info.cliVersion.replace(/^begone\s*/i, "")}` : "Scanner ready";
+      else status.textContent = state.info.version ? `Begone ${state.info.version}` : "Begone";
     } catch { status.textContent = ""; }
 
     const [prefs, last, history] = await Promise.all([
@@ -1239,8 +1244,33 @@
       show("holding");
       await snap("holding");
     }
+    for (const run of extraSnaps) await run(snap);
     logEvent("done");
   }
 
-  start();
+  // What tools.js (Fetch, Memory, Startup, Privacy, Pen drives, Settings) uses.
+  const extraSnaps = [];
+  window.BegoneApp = {
+    inApp, call, listen, logEvent, wait, $, h, icon, bytes, count, plural, age, date, leaf, toast, confirmBox,
+    openExplorer, copy, show, render, state,
+    addView: (name, v) => { extraViews[name] = v; },
+    addDemoCalls: (calls) => Object.assign(demoCalls, calls),
+    addSnaps: (run) => extraSnaps.push(run),
+    restartAsAdmin: async () => {
+      try { await call("restart_as_admin"); } catch (e) { toast(e.message); }
+    },
+    // Settings: forget saved scans or settings without restarting.
+    forgetScans: () => {
+      state.last = null;
+      state.history = [];
+      state.spaceStack = [];
+      state.selected.clear();
+    },
+    forgetPrefs: () => {
+      state.prefs = { target: null, folder: null, infoClosed: false };
+    },
+  };
+
+  // tools.js is loaded right after this file; start once it has added its screens.
+  window.addEventListener("DOMContentLoaded", start);
 })();

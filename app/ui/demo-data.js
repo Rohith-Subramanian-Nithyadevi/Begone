@@ -212,3 +212,135 @@ window.BEGONE_DEMO = (() => {
 
   return { report, held, drives, space };
 })();
+
+// Example data for Fetch, Memory, Startup, Mic and camera, Pen drives and Settings.
+window.BEGONE_DEMO_TOOLS = (() => {
+  const now = Math.floor(Date.now() / 1000);
+  const day = 86400;
+  const MB = 1024 ** 2;
+  const GB = 1024 ** 3;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const home = "C:\\Users\\you";
+
+  const files = [
+    ["Resume 2026.pdf", `${home}\\Documents`, "document", 182000, 3],
+    ["resume-old.docx", `${home}\\Documents\\Old`, "document", 41000, 400],
+    ["Notes", `${home}\\Documents`, "folder", null, 2],
+    ["notepad.exe", "C:\\Windows\\System32", "program", 360000, 90],
+    ["notepad++.exe", "C:\\Program Files\\Notepad++", "program", 6400000, 40],
+    ["notes-gate-maths.md", `${home}\\Documents\\GATE`, "code", 12000, 1],
+    ["Begone", `${home}\\Projects`, "folder", null, 0],
+    ["main.rs", `${home}\\Projects\\Begone\\crates\\begone-cli\\src`, "code", 9100, 0],
+    ["IMG_2041.jpg", `${home}\\Pictures\\Goa`, "picture", 4200000, 120],
+    ["Interstellar (2014).mkv", "D:\\Movies", "media", 4.1 * GB, 300],
+    ["setup.exe", `${home}\\Downloads`, "program", 88 * MB, 60],
+    ["NER paper draft.docx", `${home}\\Documents\\NER`, "document", 380000, 2],
+  ].map(([name, folder, kind, size, d]) => ({ name, folder, path: `${folder}\\${name}`, dir: kind === "folder", kind, size, modified: now - d * day }));
+  const apps = [
+    { name: "Notepad", id: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App" },
+    { name: "Notepad++", id: "{6D809377}\\Notepad++\\notepad++.exe" },
+    { name: "Visual Studio Code", id: "Microsoft.VisualStudioCode" },
+    { name: "Spotify", id: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" },
+    { name: "Steam", id: "Valve.Steam" },
+  ];
+  const KIND = { folders: "folder", documents: "document", pictures: "picture", media: "media", programs: "program", code: "code" };
+  let status = { state: "building", method: "fileTable", files: 0, drives: ["C:", "D:"], apps: 0, buildMs: 0, live: false, builtAt: 0, error: null };
+
+  const mem = () => {
+    const j = () => 0.9 + Math.random() * 0.2;
+    const a = (key, name, path, b, cpu, windows, group, usage, flag, extra = {}) => ({
+      key, name, path, pids: extra.pids || [1000 + key.length], bytes: Math.round(b * MB * j()), cpu: cpu * j(), windows, group, usage, flag, protected: group === "windows", hiddenInfo: false,
+    });
+    const apps = [
+      a("chrome", "Google Chrome", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", 2140, 3.2, 2, "app", { runs: 900, focusCount: 2000, focusMs: 9e8, lastRun: now - 60 }, null, { pids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }),
+      a("code", "Visual Studio Code", `${home}\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe`, 980, 1.1, 1, "app", { runs: 300, focusCount: 500, focusMs: 4e8, lastRun: now - 600 }, null, { pids: [21, 22, 23, 24, 25] }),
+      a("discord", "Discord", `${home}\\AppData\\Local\\Discord\\app-1.0.9180\\Discord.exe`, 420, 0.4, 1, "app", { runs: 80, focusCount: 90, focusMs: 4e7, lastRun: now - 3 * 3600 }, null),
+      a("ccx", "Creative Cloud", "C:\\Program Files\\Adobe\\Adobe Creative Cloud Experience\\CCXProcess.exe", 310, 0.0, 0, "background", { runs: 2, focusCount: 1, focusMs: 9e4, lastRun: now - 74 * day }, "Running in the background. You last opened it 74 days ago."),
+      a("armoury", "ArmouryCrate", "C:\\Program Files\\ASUS\\ARMOURY CRATE Service\\ArmouryCrate.Service.exe", 190, 0.2, 0, "background", null, "Running in the background. Windows has no record of you opening it."),
+      a("edgeupd", "Microsoft Edge (in the background)", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", 240, 0.0, 0, "background", { runs: 3, focusCount: 0, focusMs: 0, lastRun: null }, "Running in the background. You've never had it open."),
+      a("onedrive", "OneDrive", `${home}\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe`, 160, 0.3, 0, "background", { runs: 40, focusCount: 12, focusMs: 2e6, lastRun: now - 2 * day }, null),
+      a("nvcontainer", "NVIDIA Container", "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe", 90, 0.1, 0, "background", null, "Running in the background. Windows has no record of you opening it."),
+      a("dwm", "Desktop Window Manager", "C:\\Windows\\System32\\dwm.exe", 140, 1.2, 0, "windows", null, null),
+      a("explorer", "Windows Explorer", "C:\\Windows\\explorer.exe", 180, 0.4, 3, "windows", null, null),
+      a("defender", "Microsoft Defender", "C:\\ProgramData\\Microsoft\\Windows Defender\\Platform\\MsMpEng.exe", 260, 0.6, 0, "windows", null, null),
+    ];
+    const total = 16 * GB;
+    const used = 11.2 * GB * j();
+    return { total, available: total - used, load: Math.round((100 * used) / total), apps, processes: 241, micros: 9100 };
+  };
+
+  const startup = [
+    { id: "run|HKCU|Run|Discord", name: "Discord", command: `"${home}\\AppData\\Local\\Discord\\Update.exe" --processStart Discord.exe`, exe: `${home}\\AppData\\Local\\Discord\\Update.exe`, kind: "run", inSettings: true, allUsers: false, enabled: true, canChange: true, location: "Your sign-in list (Run)", missing: false },
+    { id: "run|HKCU|Run|Spotify", name: "Spotify", command: `"${home}\\AppData\\Roaming\\Spotify\\Spotify.exe" --autostart --minimized`, exe: `${home}\\AppData\\Roaming\\Spotify\\Spotify.exe`, kind: "run", inSettings: true, allUsers: false, enabled: false, canChange: true, location: "Your sign-in list (Run)", missing: false },
+    { id: "run|HKCU|Run|OneDrive", name: "OneDrive", command: `"${home}\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe" /background`, exe: `${home}\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe`, kind: "run", inSettings: true, allUsers: false, enabled: true, canChange: true, location: "Your sign-in list (Run)", missing: false },
+    { id: "folder|user|OldTool.lnk", name: "OldTool", command: "C:\\Program Files\\OldTool\\tool.exe", exe: "C:\\Program Files\\OldTool\\tool.exe", kind: "folder", inSettings: true, allUsers: false, enabled: true, canChange: true, location: "Just for you", missing: true },
+    { id: "task|\\|AdobeGCInvoker-1.0", name: "AdobeGCInvoker-1.0", command: "\"C:\\Program Files (x86)\\Common Files\\Adobe\\AdobeGCClient\\AGCInvokerUtility.exe\"", exe: "C:\\Program Files (x86)\\Common Files\\Adobe\\AdobeGCClient\\AGCInvokerUtility.exe", kind: "task", inSettings: false, allUsers: true, enabled: true, canChange: true, location: "Runs when you sign in", missing: false },
+    { id: "task|\\|MicrosoftEdgeUpdateTaskMachineCore", name: "Microsoft Edge Update", command: "\"C:\\Program Files (x86)\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate.exe\" /c", exe: "C:\\Program Files (x86)\\Microsoft\\EdgeUpdate\\MicrosoftEdgeUpdate.exe", kind: "task", inSettings: false, allUsers: true, enabled: true, canChange: true, location: "Runs when Windows starts", missing: false },
+    { id: "service|ArmouryCrateService", name: "ARMOURY CRATE Service", command: "\"C:\\Program Files\\ASUS\\ARMOURY CRATE Service\\ArmouryCrate.Service.exe\"", exe: "C:\\Program Files\\ASUS\\ARMOURY CRATE Service\\ArmouryCrate.Service.exe", kind: "service", inSettings: false, allUsers: true, enabled: true, canChange: true, location: "Service, starts with Windows", missing: false },
+    { id: "service|NVDisplay.ContainerLocalSystem", name: "NVIDIA Display Container LS", command: "\"C:\\Program Files\\NVIDIA Corporation\\Display.NvContainer\\NVDisplay.Container.exe\"", exe: "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe", kind: "service", inSettings: false, allUsers: true, enabled: true, canChange: true, location: "Service, starts with Windows", missing: false },
+    { id: "run|HKLM|Run|SecurityHealth", name: "Windows Security notification icon", command: "%windir%\\system32\\SecurityHealthSystray.exe", exe: "C:\\Windows\\System32\\SecurityHealthSystray.exe", kind: "run", inSettings: true, allUsers: true, enabled: true, canChange: false, location: "Everyone's sign-in list (Run)", missing: false },
+  ];
+
+  let devices = [
+    { id: "microphone", name: "Microphone", allowed: true, machineBlocked: false, desktopAllowed: true, apps: [
+      { id: "Microsoft.WindowsSoundRecorder_8wekyb3d8bbwe", name: "Sound Recorder", path: null, desktop: false, allowed: true, inUse: false, lastStart: now - 9 * day, lastStop: now - 9 * day },
+      { id: "MicrosoftTeams_8wekyb3d8bbwe", name: "Microsoft Teams", path: null, desktop: false, allowed: false, inUse: false, lastStart: now - 40 * day, lastStop: now - 40 * day },
+      { id: "C:#Users#you#AppData#Local#Discord#app-1.0.9180#Discord.exe", name: "Discord", path: `${home}\\AppData\\Local\\Discord\\app-1.0.9180\\Discord.exe`, desktop: true, allowed: true, inUse: true, lastStart: now - 600, lastStop: null },
+      { id: "C:#Program Files#Google#Chrome#Application#chrome.exe", name: "Chrome", path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", desktop: true, allowed: true, inUse: false, lastStart: now - 2 * day, lastStop: now - 2 * day },
+      { id: "C:#Users#you#AppData#Roaming#Zoom#bin#Zoom.exe", name: "Zoom", path: `${home}\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe`, desktop: true, allowed: true, inUse: false, lastStart: now - 21 * day, lastStop: now - 21 * day },
+    ] },
+    { id: "webcam", name: "Camera", allowed: true, machineBlocked: false, desktopAllowed: true, apps: [
+      { id: "Microsoft.WindowsCamera_8wekyb3d8bbwe", name: "Windows Camera", path: null, desktop: false, allowed: true, inUse: false, lastStart: now - 30 * day, lastStop: now - 30 * day },
+      { id: "C:#Users#you#AppData#Roaming#Zoom#bin#Zoom.exe", name: "Zoom", path: `${home}\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe`, desktop: true, allowed: true, inUse: false, lastStart: now - 21 * day, lastStop: now - 21 * day },
+    ] },
+  ];
+
+  let disks = [
+    { number: 1, name: "SanDisk Ultra", uniqueId: "USB1", size: 31037849600, bus: "USB", style: "MBR", health: "Healthy", readOnly: false, offline: false, volumes: [{ letter: "E", label: "SANDISK", fs: "FAT32", size: 31000000000, free: 21400000000 }], allowed: true, refused: null, needsRepair: false },
+    { number: 2, name: "Generic Mass Storage", uniqueId: "USB2", size: 15728640000, bus: "USB", style: "RAW", health: "Healthy", readOnly: false, offline: false, volumes: [], allowed: true, refused: null, needsRepair: true },
+  ];
+
+  const calls = {
+    search_start: async () => {
+      if (status.state !== "building") return status;
+      (async () => {
+        for (let i = 1; i <= 8; i += 1) { await wait(150); status = { ...status, files: 180000 * i }; }
+        status = { ...status, state: "ready", files: 1483211, apps: apps.length, buildMs: 2140, live: true, builtAt: now };
+      })();
+      return status;
+    },
+    search_status: async () => status,
+    search_query: async ({ query, kind }) => {
+      const q = query.toLowerCase();
+      const hits = files.filter((f) => f.name.toLowerCase().includes(q) && (kind === "all" || f.kind === KIND[kind]));
+      return { query, apps: kind === "all" ? apps.filter((a) => a.name.toLowerCase().includes(q)).slice(0, 6) : [], hits, total: hits.length, micros: 2400 + Math.round(Math.random() * 900) };
+    },
+    open_path: async () => { throw new Error("Files open from the Begone app on Windows."); },
+    open_app: async () => { throw new Error("Apps open from the Begone app on Windows."); },
+    memory_snapshot: async () => mem(),
+    memory_end: async () => { await wait(300); return 1; },
+    start_program: async () => {},
+    startup_list: async () => { await wait(300); return structuredClone(startup); },
+    startup_set: async ({ id, enabled }) => { const i = startup.find((x) => x.id === id); i.enabled = enabled; return structuredClone(i); },
+    privacy_list: async () => structuredClone(devices),
+    privacy_set: async ({ switch: s }) => {
+      const d = devices.find((x) => x.id === s.device);
+      if (s.target === "device") d.allowed = s.allow;
+      else if (s.target === "desktop") d.desktopAllowed = s.allow;
+      else d.apps.find((a) => a.id === s.target).allowed = s.allow;
+      return structuredClone(devices);
+    },
+    usb_list: async () => { await wait(400); return structuredClone(disks); },
+    usb_format: async () => { throw new Error("Formatting works in the Begone app on Windows, as administrator."); },
+    storage_info: async () => [
+      { id: "scans", bytes: 2.4 * MB }, { id: "search", bytes: 96 * MB }, { id: "webview", bytes: 18.3 * MB }, { id: "changes", bytes: 3100 }, { id: "prefs", bytes: 214 },
+    ],
+    storage_clear: async () => {},
+    update_check: async () => {
+      await wait(700);
+      return { current: "0.3.0", latest: "0.4.0", newer: true, notes: "Fetch finds apps by their short names.\nMemory groups an app's helpers together.\nPen drives: faster repair.", published: now - 2 * day, size: 9.6 * MB, page: "https://github.com" };
+    },
+    update_install: async () => { throw new Error("Updates install in the Begone app on Windows."); },
+  };
+  return { calls };
+})();
