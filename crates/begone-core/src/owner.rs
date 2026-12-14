@@ -35,6 +35,8 @@ pub enum MatchBasis {
     Executable,
     NamePrefix,
     WordOverlap,
+    /// Prefetch shows the app's program reading or writing inside the folder.
+    Activity,
 }
 
 impl MatchBasis {
@@ -45,6 +47,7 @@ impl MatchBasis {
             MatchBasis::Executable => "named after its program file",
             MatchBasis::NamePrefix => "similar name",
             MatchBasis::WordOverlap => "shares rare words with its name",
+            MatchBasis::Activity => "Windows saw its program use the folder",
         }
     }
 }
@@ -167,6 +170,20 @@ impl OwnerIndex {
             .map(|(i, _)| i)
     }
 
+    /// Same as [`Self::app_containing`] for a volume-relative path
+    /// (`\games\x\x.exe`), which Prefetch and BAM record instead of a drive.
+    pub fn app_containing_volume(&self, vol_key: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| {
+                let ik = crate::prefetch::strip_drive(e.install_key.as_deref()?);
+                (ik.len() > 1 && key_is_same_or_within(vol_key, ik)).then_some((i, ik.len()))
+            })
+            .max_by_key(|&(_, len)| len)
+            .map(|(i, _)| i)
+    }
+
     fn best(&self, name: &str, key: Option<&str>, parent_hint: Option<&str>) -> Option<OwnerMatch> {
         let fc = compact(name);
         let ft: HashSet<String> = tokens(name).into_iter().collect();
@@ -268,6 +285,7 @@ mod tests {
             source: AppSource::Registry,
             install_date: None,
             estimated_size: None,
+            package_family: None,
         }
     }
 

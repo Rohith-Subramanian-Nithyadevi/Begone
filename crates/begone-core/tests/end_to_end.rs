@@ -3,6 +3,7 @@
 use begone_core::analyze::{analyze, AnalyzeOptions};
 use begone_core::cache::CacheKind;
 use begone_core::model::*;
+use begone_core::paths::path_key;
 use begone_core::report::{FindingKind, SuggestedAction};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,7 @@ fn app(
         source,
         install_date: None,
         estimated_size: None,
+        package_family: None,
     }
 }
 
@@ -162,6 +164,8 @@ fn world() -> World {
         roots,
         quarantined_originals: vec![roaming.join("Widget/blobs")],
         notes: vec![],
+        activity: vec![],
+        store_inventory: false,
     };
     World {
         _dir: dir,
@@ -266,4 +270,171 @@ fn report_is_sorted_by_expected_savings() {
     assert!(scores.windows(2).all(|p| p[0] >= p[1]));
     let json = serde_json::to_string(&r).unwrap();
     assert!(json.contains("\"kind\":\"Leftover\""));
+}
+
+/// Volume-relative key, the way Prefetch and BAM name paths.
+fn vol(p: &Path) -> String {
+    let k = path_key(p);
+    begone_core::prefetch::strip_drive(&k).to_string()
+}
+
+#[test]
+fn v02_activity_store_packages_and_launchers() {
+    let w = world();
+    let root = w.local.parent().unwrap().to_path_buf();
+    let mut snap = w.snap.clone();
+
+    // A GOG game whose settings folder is named after the studio, not the game.
+    let witcher = root.join("Games/The Witcher 3");
+    file(&witcher.join("bin/x64/witcher3.exe"), MB, 500);
+    file(&w.roaming.join("CDPR/settings/user.settings"), 50 * MB, 300);
+    snap.apps.push(InstalledApp {
+        executables: vec!["witcher3.exe".into()],
+        ..app(
+            "gog:1207664643",
+            "The Witcher 3",
+            None,
+            Some(witcher.clone()),
+            AppSource::Gog,
+        )
+    });
+    // The same game listed again by Windows: merged, not counted twice.
+    snap.apps.push(app(
+        "reg:GOG 1207664643",
+        "The Witcher 3: Wild Hunt",
+        Some("GOG.com"),
+        Some(witcher.clone()),
+        AppSource::Registry,
+    ));
+    snap.usage.push(UsageRecord {
+        key: UsageKey::VolumePath(vol(&witcher.join("bin/x64/witcher3.exe"))),
+        last_run: NOW - 400 * DAY,
+        run_count: Some(12),
+        source: UsageSource::Prefetch,
+    });
+    // A portable tool, not installed, used five days ago; and one used long ago.
+    file(&w.roaming.join("PortableThing/state.db"), 30 * MB, 300);
+    file(&w.roaming.join("GoneTool/state.db"), 30 * MB, 300);
+    let roaming_dir = |n: &str| vol(&w.roaming.join(n));
+    snap.activity = vec![
+        ProgramActivity {
+            exe_path: Some(vol(&witcher.join("bin/x64/witcher3.exe"))),
+            exe_name: "witcher3.exe".into(),
+            last_run: NOW - 400 * DAY,
+            run_count: Some(12),
+            dirs: vec![roaming_dir("CDPR/settings")],
+        },
+        ProgramActivity {
+            exe_path: Some("\\tools\\portablething.exe".into()),
+            exe_name: "portablething.exe".into(),
+            last_run: NOW - 5 * DAY,
+            run_count: Some(40),
+            dirs: vec![roaming_dir("PortableThing")],
+        },
+        ProgramActivity {
+            exe_path: Some("\\tools\\gonetool.exe".into()),
+            exe_name: "gonetool.exe".into(),
+            last_run: NOW - 300 * DAY,
+            run_count: Some(2),
+            dirs: vec![roaming_dir("GoneTool")],
+        },
+    ];
+    // Store packages: one installed, one left behind, one Windows package.
+    let pk = w.local.join("Packages");
+    let spotify = pk.join("SpotifyAB.SpotifyMusic_zpdnekdrzrea0");
+    for i in 0..50 {
+        file(&spotify.join(format!("TempState/{i:08x}.tmp")), MB, 20);
+        file(&spotify.join(format!("LocalCache/Data/{i:08x}")), MB, 20);
+    }
+    file(
+        &pk.join("OldVendor.OldApp_abc123xyz/LocalState/db.sqlite"),
+        40 * MB,
+        300,
+    );
+    file(
+        &pk.join("Microsoft.Photos_8wekyb3d8bbwe/LocalState/big"),
+        90 * MB,
+        900,
+    );
+    snap.apps.push(InstalledApp {
+        package_family: Some("spotifyab.spotifymusic_zpdnekdrzrea0".into()),
+        ..app(
+            "store:spotify",
+            "Spotify Music",
+            None,
+            None,
+            AppSource::Store,
+        )
+    });
+    snap.usage.push(UsageRecord {
+        key: UsageKey::PackageFamily("spotifyab.spotifymusic_zpdnekdrzrea0".into()),
+        last_run: NOW - DAY,
+        run_count: None,
+        source: UsageSource::Bam,
+    });
+    snap.roots.push(ScanRoot {
+        kind: RootKind::StorePackages,
+        path: pk.clone(),
+    });
+    snap.store_inventory = true;
+
+    let r = analyze(&snap, &AnalyzeOptions::new(NOW));
+    let find = |p: &Path| r.findings.iter().find(|f| f.path == p);
+
+    assert_eq!(r.apps_found, w.snap.apps.len() + 2, "duplicate game merged");
+    assert!(
+        find(&w.roaming.join("CDPR")).is_none(),
+        "owned through Prefetch activity"
+    );
+    let unused = r
+        .findings
+        .iter()
+        .find(|f| f.kind == FindingKind::UnusedApp && f.owner.as_deref() == Some("The Witcher 3"))
+        .expect("witcher unused");
+    assert!(
+        unused.reason.contains("50.0 MB") || unused.size_bytes >= 51 * MB,
+        "{}",
+        unused.reason
+    );
+    assert!(unused.warnings[0].contains("GOG"));
+
+    assert!(
+        find(&w.roaming.join("PortableThing")).is_none(),
+        "recently used by a portable tool"
+    );
+    let gone = find(&w.roaming.join("GoneTool")).expect("gone tool leftover");
+    assert!(gone.reason.contains("gonetool.exe"), "{}", gone.reason);
+
+    let temp = find(&spotify.join("TempState")).expect("store temp state");
+    assert_eq!(temp.category, Some(CacheKind::Temp));
+    assert!(find(&spotify.join("LocalCache")).is_none());
+    assert!(r
+        .findings
+        .iter()
+        .all(|f| !f.path.starts_with(spotify.join("LocalCache"))));
+    let old = find(&pk.join("OldVendor.OldApp_abc123xyz")).expect("store leftover");
+    assert!(old.reason.contains("Store package"), "{}", old.reason);
+    assert!(r
+        .findings
+        .iter()
+        .all(|f| !f.path.to_string_lossy().contains("Microsoft.Photos")));
+
+    // Without the Store inventory an unknown package folder proves nothing.
+    snap.store_inventory = false;
+    let r = analyze(&snap, &AnalyzeOptions::new(NOW));
+    assert!(r
+        .findings
+        .iter()
+        .all(|f| f.path != pk.join("OldVendor.OldApp_abc123xyz")));
+
+    // With unknown folders shown, the portable tool's folder says who uses it.
+    let mut opts = AnalyzeOptions::new(NOW);
+    opts.include_unknown = true;
+    let r = analyze(&snap, &opts);
+    let p = r
+        .findings
+        .iter()
+        .find(|f| f.path == w.roaming.join("PortableThing"))
+        .expect("active");
+    assert!(p.reason.contains("portablething.exe"), "{}", p.reason);
 }

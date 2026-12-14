@@ -75,6 +75,15 @@ enum Command {
     Restore { id: String },
     /// List what is in the holding area.
     Held,
+    /// Check that Begone can read Windows Prefetch files. Read-only.
+    #[command(hide = true)]
+    Prefetch {
+        /// Folder of .pf files (default: C:\Windows\Prefetch).
+        dir: Option<PathBuf>,
+        /// Exit with an error if any file fails to parse.
+        #[arg(long)]
+        strict: bool,
+    },
 }
 
 fn now() -> i64 {
@@ -172,16 +181,84 @@ fn main() -> Result<()> {
             }
             println!("\nNothing was changed. To move an item to the holding area: begone quarantine \"<path>\"");
         }
+        Command::Prefetch { dir, strict } => {
+            let dir = match dir {
+                Some(d) => d,
+                None => PathBuf::from(
+                    std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()),
+                )
+                .join("Prefetch"),
+            };
+            let mut ok = Vec::new();
+            let mut failed = Vec::new();
+            for e in std::fs::read_dir(&dir)?.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if !name.to_lowercase().ends_with(".pf") {
+                    continue;
+                }
+                match std::fs::read(e.path())
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| begone_core::prefetch::parse(&b).map_err(|e| e.to_string()))
+                {
+                    Ok(p) => ok.push(p),
+                    Err(err) => failed.push(format!("{name}: {err}")),
+                }
+            }
+            let mut versions = std::collections::BTreeMap::new();
+            for p in &ok {
+                *versions.entry(p.version).or_insert(0usize) += 1;
+            }
+            println!(
+                "{} parsed, {} failed in {} (format versions: {versions:?})",
+                ok.len(),
+                failed.len(),
+                dir.display()
+            );
+            ok.sort_by_key(|p| std::cmp::Reverse(p.run_count));
+            for p in ok.iter().take(10) {
+                println!(
+                    "  {:<32} runs {:>5}  last {}  folders {:>4}  path {}",
+                    p.program_name(),
+                    p.run_count,
+                    p.last_run()
+                        .map(begone_core::format::ymd)
+                        .unwrap_or_default(),
+                    p.touched_dirs().len(),
+                    p.exe_path().unwrap_or_else(|| "?".into())
+                );
+            }
+            for f in failed.iter().take(10) {
+                println!("  failed: {f}");
+            }
+            if strict && !failed.is_empty() {
+                bail!("{} Prefetch files could not be parsed", failed.len());
+            }
+        }
         Command::Collect { out } => {
             let snap = collect_snapshot()?;
             std::fs::write(&out, serde_json::to_vec_pretty(&snap)?)?;
             println!(
-                "Saved {} apps, {} usage records and {} folders to scan in {}",
+                "Saved {} apps, {} usage records, {} program-folder records and {} folders to scan in {}",
                 snap.apps.len(),
                 snap.usage.len(),
+                snap.activity.len(),
                 snap.roots.len(),
                 out.display()
             );
+            let mut by_source = std::collections::BTreeMap::new();
+            for a in &snap.apps {
+                *by_source.entry(format!("{:?}", a.source)).or_insert(0usize) += 1;
+            }
+            println!("Apps by source: {by_source:?}");
+            let mut by_usage = std::collections::BTreeMap::new();
+            for u in &snap.usage {
+                *by_usage.entry(format!("{:?}", u.source)).or_insert(0usize) += 1;
+            }
+            println!("Usage records by source: {by_usage:?}");
+            println!("Store package list read: {}", snap.store_inventory);
+            for n in &snap.notes {
+                println!("Note: {n}");
+            }
         }
         Command::Quarantine {
             path,

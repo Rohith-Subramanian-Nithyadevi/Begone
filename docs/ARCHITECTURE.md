@@ -92,9 +92,55 @@ holding area's manifest.
 - **UserAssist** (`HKCU\...\Explorer\UserAssist\{GUID}\Count`): ROT13 value names,
   72-byte values with run count, focus time and a last-run FILETIME. Paths starting
   with known-folder GUIDs are resolved; Start-menu shortcuts become name hints.
-- **Prefetch** (`C:\Windows\Prefetch\*.pf`, needs admin): file name gives the program,
-  modification time gives the last run.
+- **Prefetch** (`C:\Windows\Prefetch\*.pf`, needs admin, `prefetch.rs`, `xpress.rs`):
+  Windows 10/11 files start with `MAM\x04` and an uncompressed size, then LZ77+Huffman
+  data ([MS-XCA] 2.2.4: per 64 KB block a 256-byte table of 4-bit code lengths for 512
+  symbols, then a 16-bit little-endian bit stream). The decoder is tested against
+  Windows' own `RtlCompressBuffer` on CI. The SCCA body (versions 23, 26, 30, 31) gives
+  the program name, run count, up to eight last-run times and the list of files the
+  program touched, as `\VOLUME{...}\path`. Files that fail to parse fall back to their
+  modification time.
+- **BAM** (`HKLM\SYSTEM\CurrentControlSet\Services\bam\State\UserSettings\<SID>`,
+  `bam.rs`): per-program last-run FILETIME for about a week. Value names are device
+  paths or Store package families. The current user's SID is found through
+  `HKEY_USERS\<SID>\Volatile Environment\USERPROFILE`.
 - **Steam**: `userdata\<id>\config\localconfig.vdf` → `LastPlayed` per app id.
+
+Prefetch and BAM name paths by volume, not drive letter, so they are matched as
+volume-relative keys (`UsageKey::VolumePath`) against install folders with the drive
+removed.
+
+## Program activity (`activity.rs`)
+
+Each parsed Prefetch file also becomes a `ProgramActivity`: the program's path and the
+directories it touched. When a folder in a scan root was touched by a program inside an
+installed app's install folder, that app owns the folder (score 0.92), whatever the
+folder is called. When the only program that touched it is not installed and ran within
+`stale_days`, the folder is in use (a portable tool) and is not a leftover. When it ran
+long ago, the leftover reason names it.
+
+Programs that touch everything carry no ownership signal and are ignored: anything in
+`\Windows`, a list of known system tools (Explorer, Defender, indexers, archivers,
+disk-usage tools), and any program that touched more than 12 distinct data folders
+(the first folder under `AppData\{Local,Roaming,LocalLow}`, `ProgramData`,
+`My Games` or `Saved Games`).
+
+## Inventory (`inventory.rs`, `launchers.rs`)
+
+Apps come from Windows' Uninstall keys, Steam manifests, Epic `.item` manifests
+(`ProgramData\Epic\EpicGamesLauncher\Data\Manifests`), GOG and Ubisoft registry
+keys, and the Store package repository
+(`HKCU\Software\Classes\Local Settings\...\AppModel\Repository\Packages`).
+Entries that share an install folder are merged; the launcher's entry keeps its id so
+launcher usage records still resolve, and missing fields are filled from the others.
+
+## Store packages
+
+`%LOCALAPPDATA%\Packages\<family>` folders are owned exactly by package family.
+For an installed package only `TempState`, `AC\INetCache` and `AC\Temp` are checked
+as caches; `LocalCache` is not, since apps keep real data there. A package folder with no
+installed package is a leftover candidate only when the package list was read
+(`SystemSnapshot::store_inventory`), and Windows' own packages are never reported.
 
 A usage record maps to an app by install-folder containment, then by a program file name
 that only one app has, then by a high-confidence name match. Apps without any usage data
@@ -122,11 +168,21 @@ are never called unused.
   missing game's saves (reported with a warning), an installed game's saves (left alone),
   Windows folders (never reported), old vs new temp files, a refilled folder and an
   unused app.
-- CI runs the tests and clippy on `windows-latest` and `ubuntu-latest`.
+- `end_to_end.rs::v02_activity_store_packages_and_launchers` covers ownership through
+  Prefetch activity, a portable tool in use, a removed tool named in a leftover reason,
+  Store package caches and leftovers, and the merge of a game listed twice.
+- `tests/windows_xpress.rs` (Windows only) compresses data with `RtlCompressBuffer`
+  (Xpress Huffman, standard and maximum engines) and checks the decoder returns it
+  unchanged, including across 64 KB blocks.
+- CI runs the tests and clippy on `windows-latest` and `ubuntu-latest` on every branch,
+  turns Prefetch on for the Windows machine, parses its Prefetch files
+  (`begone prefetch --strict`), collects a snapshot and runs a real scan.
 
-## Known limits (v0.1)
+## Known limits (v0.2)
 
 - Weights are hand-set, not fitted.
-- Store apps (`Local\Packages`) are skipped entirely.
-- Prefetch contents are not parsed, only file times.
+- Prefetch keeps only the files a program touches in its first seconds, and only for
+  the 1,024 most recent programs. Data written later in a session is not seen.
+- Epic, GOG and Ubisoft give no last-played time yet; their games are only called
+  unused when UserAssist, Prefetch or BAM saw them.
 - Folder sizes are logical sizes, not size on disk.

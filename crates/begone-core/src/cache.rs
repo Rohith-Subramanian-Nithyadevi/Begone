@@ -98,7 +98,7 @@ const CRASH: &[&str] = &[
     "crashreporter",
     "reports",
 ];
-const TEMP: &[&str] = &["temp", "tmp", "temporary", "tempfiles"];
+const TEMP: &[&str] = &["temp", "tmp", "temporary", "tempfiles", "tempstate"];
 
 /// What the folder name alone suggests.
 pub fn name_signal(folder_name: &str) -> Option<(CacheKind, f32)> {

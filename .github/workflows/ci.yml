@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
 
 jobs:
@@ -21,5 +20,25 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test --all
       - if: matrix.os == 'windows-latest'
+        name: Turn on Prefetch on the test machine (servers ship with it off)
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $k = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters'
+          Set-ItemProperty -Path $k -Name EnablePrefetcher -Value 3 -Type DWord
+          Set-Service SysMain -StartupType Automatic
+          Start-Service SysMain
+          Enable-MMAgent -ApplicationLaunchPrefetching -ErrorAction SilentlyContinue
+          cargo build --release -p begone-cli
+          foreach ($i in 1..3) { & .\target\release\begone.exe held | Out-Null; git --version | Out-Null; where.exe cmd | Out-Null; Start-Sleep 2 }
+          Start-Sleep 20
+          "Prefetch files: " + (Get-ChildItem C:\Windows\Prefetch -Filter *.pf -ErrorAction SilentlyContinue).Count
+      - if: matrix.os == 'windows-latest'
+        name: Read this machine's Prefetch files
+        run: cargo run --release -p begone-cli -- prefetch --strict
+      - if: matrix.os == 'windows-latest'
+        name: Collect from this machine
+        run: cargo run --release -p begone-cli -- collect --out snapshot.json
+      - if: matrix.os == 'windows-latest'
         name: Smoke-test a real read-only scan
-        run: cargo run --release -p begone-cli -- scan --top 10
+        run: cargo run --release -p begone-cli -- scan --top 10 --json report.json
