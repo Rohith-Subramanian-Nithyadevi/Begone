@@ -472,7 +472,9 @@ pub fn snapshot() -> Snapshot {
             g.windows += wins.get(&p.pid).copied().unwrap_or(0);
             g.protected |= protected;
             g.hidden_info &= !p.readable;
-            if windows_part {
+            // Begone's helpers (PowerShell, conhost) live in Windows' folder;
+            // they don't make Begone part of Windows.
+            if windows_part && !mine {
                 g.group = "windows";
             }
         }
