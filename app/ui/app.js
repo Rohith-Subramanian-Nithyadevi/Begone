@@ -559,7 +559,10 @@
     }
     await loadHeld();
     renderFindings();
-    if (info && info.autoscan) runScan();
+    if (info && info.autoscan) {
+      await runScan();
+      if (info.autoscan === "findings" && state.report) show("findings");
+    }
 
     // For screenshots: ?view=findings or ?view=holding opens that screen with example data.
     const want = new URLSearchParams(location.search).get("view");

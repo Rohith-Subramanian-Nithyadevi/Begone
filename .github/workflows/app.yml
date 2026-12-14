@@ -40,25 +40,31 @@ jobs:
           Copy-Item app/src-tauri/target/release/begone-app.exe dist/Begone.exe
           Get-ChildItem dist | Format-Table Name, Length
 
-      # Opens the real app on the runner, lets it scan the runner (read-only),
-      # checks it is still running, and saves a screenshot.
-      - name: Open the app, scan, and take a screenshot
+      # Opens the real app on the runner twice, lets it scan the runner (read-only),
+      # checks it is still running, and saves a screenshot of the summary and of
+      # the Findings screen.
+      - name: Open the app, scan, and take screenshots
         shell: pwsh
         env:
-          BEGONE_AUTOSCAN: "1"
           BEGONE_HOME: ${{ runner.temp }}\begone-home
         run: |
-          $app = Start-Process dist/Begone.exe -PassThru
-          Start-Sleep -Seconds 45
-          if ($app.HasExited) { throw "The app closed by itself (exit code $($app.ExitCode))." }
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-          $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
-          $g = [System.Drawing.Graphics]::FromImage($bmp)
-          $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
-          $bmp.Save("$PWD\app-screenshot.png", [System.Drawing.Imaging.ImageFormat]::Png)
-          Stop-Process -Id $app.Id
-          Write-Host "Screen $($screen.Width)x$($screen.Height); app ran for 45 seconds."
+          New-Item -ItemType Directory -Force screenshots | Out-Null
+          foreach ($mode in @("1", "findings")) {
+            $env:BEGONE_AUTOSCAN = $mode
+            $app = Start-Process dist/Begone.exe -PassThru
+            Start-Sleep -Seconds 50
+            if ($app.HasExited) { throw "The app closed by itself (exit code $($app.ExitCode))." }
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
+            $name = if ($mode -eq "1") { "summary" } else { "findings" }
+            $bmp.Save("$PWD\screenshots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            Stop-Process -Id $app.Id
+            Start-Sleep -Seconds 2
+            Write-Host "$name screenshot taken at $($screen.Width)x$($screen.Height)."
+          }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -67,6 +73,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: app-screenshot
-          path: app-screenshot.png
+          name: app-screenshots
+          path: screenshots/
           if-no-files-found: ignore
