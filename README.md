@@ -39,6 +39,9 @@ It is early. Treat its findings as suggestions and read the reasons.
 
 ## Using it
 
+There is a desktop app with scan, findings and the holding area: see
+[app/README.md](app/README.md). The command line works on its own too.
+
 Build (Windows, Rust 1.85+):
 
 ```
@@ -124,6 +127,7 @@ scan roots ──────────────┘           Analyzer ─ 
 ```
 crates/begone-core   analysis engine (owner matching, cache model, reasons, quarantine)
 crates/begone-cli    the begone command and the Windows collectors
+app/                 the desktop app (Tauri), see app/README.md
 docs/                architecture notes
 ```
 
