@@ -44,59 +44,39 @@ jobs:
       # checks it is still running, and saves a screenshot of the summary and of
       # the Findings screen.
       - name: Open the app, scan, and take screenshots
-        shell: powershell
+        shell: pwsh
+        timeout-minutes: 6
         env:
           BEGONE_HOME: ${{ runner.temp }}\begone-home
           BEGONE_LOG: ${{ runner.temp }}\begone-app.log
         run: |
-          Add-Type -AssemblyName System.Drawing
-          # PrintWindow with PW_RENDERFULLCONTENT captures what WebView2 draws,
-          # which a plain screen copy can miss.
-          Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
-          using System;
-          using System.Drawing;
-          using System.Runtime.InteropServices;
-          public static class Shot {
-            [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
-            [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
-            [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
-            public static void Save(IntPtr h, string path) {
-              RECT r; GetWindowRect(h, out r);
-              using (var bmp = new Bitmap(r.R - r.L, r.B - r.T))
-              using (var g = Graphics.FromImage(bmp)) {
-                IntPtr dc = g.GetHdc();
-                PrintWindow(h, dc, 2);
-                g.ReleaseHdc(dc);
-                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
-              }
-            }
-          }
-          "@
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           New-Item -ItemType Directory -Force screenshots | Out-Null
           foreach ($mode in @("1", "findings")) {
             $env:BEGONE_AUTOSCAN = $mode
             $app = Start-Process dist/Begone.exe -PassThru
             Start-Sleep -Seconds 50
             if ($app.HasExited) { throw "The app closed by itself (exit code $($app.ExitCode))." }
-            $app.Refresh()
-            [Shot]::SetForegroundWindow($app.MainWindowHandle) | Out-Null
-            Start-Sleep -Seconds 2
+            $screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp = New-Object System.Drawing.Bitmap $screen.Width, $screen.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
             $name = if ($mode -eq "1") { "summary" } else { "findings" }
-            [Shot]::Save($app.MainWindowHandle, "$PWD\screenshots\$name.png")
+            $bmp.Save("$PWD\screenshots\$name.png", [System.Drawing.Imaging.ImageFormat]::Png)
             Stop-Process -Id $app.Id
             Start-Sleep -Seconds 2
             Write-Host "$name screenshot taken."
           }
           Write-Host "--- app log ---"
-          Get-Content $env:BEGONE_LOG
-          $log = Get-Content $env:BEGONE_LOG -Raw
+          if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG } else { Write-Host "(no log written)" }
+          $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "" }
           if ($log -notmatch "ui: window started") { throw "The window's page never started." }
           if ($log -match "ui: error") { throw "The page reported an error (see the log above)." }
 
       # Also prints each screenshot into the log as base64 JPEG lines, so it can be
       # read where artifact downloads aren't available.
       - name: Print screenshots into the log
+        if: always()
         shell: pwsh
         run: |
           Add-Type -AssemblyName System.Drawing
