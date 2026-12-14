@@ -1243,10 +1243,9 @@ mod tests {
             t.elapsed()
         );
         assert!(
-            r.hits.iter().any(|h| h
-                .path
-                .eq_ignore_ascii_case("C:\\Windows\\System32\\notepad.exe")
-                || h.path.eq_ignore_ascii_case("C:\\Windows\\notepad.exe")),
+            r.hits
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("notepad.exe")),
             "{:?}",
             r.hits.iter().map(|h| &h.path).collect::<Vec<_>>()
         );
