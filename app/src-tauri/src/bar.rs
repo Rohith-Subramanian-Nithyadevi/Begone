@@ -553,6 +553,9 @@ pub mod keys {
     static WIN: AtomicBool = AtomicBool::new(false);
     #[cfg(windows)]
     static SHIFT: AtomicBool = AtomicBool::new(false);
+    /// Key events the hook has seen (for the CI check).
+    #[cfg(windows)]
+    static SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     /// Marks keys Begone sends itself, so the hook lets them pass.
     pub const OURS: usize = 0x00B3_604E;
 
@@ -630,6 +633,7 @@ pub mod keys {
             if code == HC_ACTION as i32 && ON.load(Ordering::SeqCst) {
                 // SAFETY: for WH_KEYBOARD_LL, lparam points at a KBDLLHOOKSTRUCT.
                 let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+                SEEN.fetch_add(1, Ordering::Relaxed);
                 let pressed = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
                 let vk = k.vkCode as u16;
                 if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
@@ -720,6 +724,11 @@ pub mod keys {
                 (VK_LSHIFT, true),
                 (VK_LWIN, true),
             ]);
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            crate::log_line(&format!(
+                "bar test: the Copilot key hook saw {} key events",
+                SEEN.load(Ordering::Relaxed)
+            ));
         });
     }
 }

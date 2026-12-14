@@ -105,7 +105,7 @@ jobs:
           if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
-          foreach ($want in "ui: space small", "busy [1-9]", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+          foreach ($want in "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
           }
 
@@ -114,18 +114,29 @@ jobs:
       - name: Run the administrator helper for Windows' clean-up
         shell: pwsh
         timeout-minutes: 30
+        env:
+          BEGONE_HOME: ${{ runner.temp }}\begone-home
+          BEGONE_LOG: ${{ runner.temp }}\begone-helper.log
         run: |
           # The runner already has administrator rights, so the helper runs
-          # straight away: clear Windows' temp files and the update download
-          # cache, then measure the component store.
-          $out = Join-Path $env:RUNNER_TEMP "wc.json"
-          $p = Start-Process dist/begone-app.exe -ArgumentList "--windows-cleanup","temp,winupdate,thumbs","--out",$out -PassThru -WindowStyle Hidden
-          if (-not $p.WaitForExit(600000)) { Stop-Process -Id $p.Id; Write-Host "::warning::clean-up helper still running after 10 minutes" }
-          if (Test-Path $out) { Write-Host "clean-up: $(Get-Content $out -Raw)" } else { throw "The clean-up helper wrote nothing." }
-          $cs = Join-Path $env:RUNNER_TEMP "cs.json"
-          $p = Start-Process dist/begone-app.exe -ArgumentList "--component-store","analyze","--out",$cs -PassThru -WindowStyle Hidden
-          if (-not $p.WaitForExit(900000)) { Stop-Process -Id $p.Id; Write-Host "::warning::component store check still running after 15 minutes" }
-          if (Test-Path $cs) { Write-Host "component store: $(Get-Content $cs -Raw)" } else { Write-Host "::warning::component store check wrote nothing" }
+          # straight away. First what Begone clears itself (Windows' temp
+          # files, downloaded updates, error reports, crash dumps), then a
+          # small category through Windows' own cleaner, then the component
+          # store's size.
+          function Helper($args2, $out, $minutes) {
+            $p = Start-Process dist/begone-app.exe -ArgumentList ($args2 + @("--out", $out)) -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit($minutes * 60000)) { Stop-Process -Id $p.Id; Write-Host "::warning::$($args2[0]) still running after $minutes minutes" }
+            if (Test-Path $out) { Get-Content $out -Raw } else { $null }
+          }
+          $r = Helper @("--windows-cleanup", "temp,winupdate,wer,dumps") (Join-Path $env:RUNNER_TEMP "wc1.json") 5
+          Write-Host "clean-up (Begone itself): $r"
+          if (-not $r) { throw "The clean-up helper wrote nothing." }
+          $r = Helper @("--windows-cleanup", "dlprog") (Join-Path $env:RUNNER_TEMP "wc2.json") 10
+          if ($r) { Write-Host "clean-up (Windows' cleaner): $r" } else { Write-Host "::warning::Windows' cleaner didn't finish" }
+          $r = Helper @("--component-store", "analyze") (Join-Path $env:RUNNER_TEMP "cs.json") 12
+          if ($r) { Write-Host "component store: $r" } else { Write-Host "::warning::component store check wrote nothing" }
+          Write-Host "--- helper log ---"
+          if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG | Select-String "cleanup:" }
 
       - name: Open the app again and check Fetch remembers its list
         shell: pwsh
