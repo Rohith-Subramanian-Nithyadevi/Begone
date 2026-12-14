@@ -76,6 +76,9 @@ jobs:
           BEGONE_ALLOW_VHD: "1"
         run: |
           New-Item -ItemType Directory -Force screenshots | Out-Null
+          # A program with no window that keeps the processor busy, so Memory
+          # has something to call out.
+          $busy = Start-Process pwsh -ArgumentList "-NoProfile","-Command","while (`$true) { }" -WindowStyle Hidden -PassThru
           $app = Start-Process dist/begone-app.exe -PassThru
           $deadline = (Get-Date).AddMinutes(17)
           while ((Get-Date) -lt $deadline) {
@@ -85,6 +88,7 @@ jobs:
           }
           Start-Sleep -Seconds 3
           $alive = -not $app.HasExited
+          Stop-Process -Id $busy.Id -ErrorAction SilentlyContinue
           if ($alive) { Stop-Process -Id $app.Id }
           Write-Host "--- app log ---"
           $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "(no log written)" }
@@ -101,14 +105,15 @@ jobs:
           if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
-          foreach ($want in "ui: space small", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
-            if ($log -match [regex]::Escape($want)) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
+          foreach ($want in "ui: space small", "busy [1-9]", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+            if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
           }
 
       # Opens Begone a second time, as it would after a restart, and checks that
       # Fetch loads the list it saved instead of reading every drive again.
       - name: Run the administrator helper for Windows' clean-up
         shell: pwsh
+        timeout-minutes: 30
         run: |
           # The runner already has administrator rights, so the helper runs
           # straight away: clear Windows' temp files and the update download
