@@ -300,9 +300,9 @@ fn registry_items() -> Vec<Item> {
                 enabled: approved_enabled(bytes.as_deref()),
                 can_change: true,
                 location: if all {
-                    "Starts for everyone on this PC".into()
+                    "For everyone on this PC".into()
                 } else {
-                    "Starts for you".into()
+                    "Just for you".into()
                 },
             });
         }
@@ -395,9 +395,9 @@ fn folder_items() -> Vec<Item> {
                 enabled: approved_enabled(bytes.as_deref()),
                 can_change: true,
                 location: if all {
-                    "Startup folder for everyone".into()
+                    "For everyone on this PC".into()
                 } else {
-                    "Your Startup folder".into()
+                    "Just for you".into()
                 },
                 missing: false,
             });

@@ -1181,7 +1181,7 @@
       state.info = await call("app_info");
       if (state.info.demo) status.textContent = "Example data. Open the app on Windows to scan this PC.";
       else if (!state.info.cliPath) { status.textContent = "The scanner (begone.exe) isn’t next to the app."; status.classList.add("bad"); }
-      else status.textContent = state.info.cliVersion ? `Scanner ${state.info.cliVersion.replace(/^begone\s*/i, "")}` : "Scanner ready";
+      else status.textContent = state.info.version ? `Begone ${state.info.version}` : "Begone";
     } catch { status.textContent = ""; }
 
     const [prefs, last, history] = await Promise.all([
