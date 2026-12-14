@@ -450,7 +450,7 @@
           h("button", { class: "btn", onclick: () => openExplorer(f.path) }, "Show in File Explorer")));
     }
 
-    box.replaceChildren(
+    box.replaceChildren(...[
       h("p", { class: "kind-label" }, h("span", { class: "dot" }), f.kind === "Cache" && f.category ? `${k.one}, ${CACHE_WORDS[f.category] || "cache"}` : k.one),
       h("h2", {}, nameOf(f)),
       h("p", { class: "path" }, f.path),
@@ -459,7 +459,7 @@
       h("p", { class: "reason" }, f.reason),
       f.warnings && f.warnings.length ? h("ul", { class: "warnings" }, f.warnings.map((w) => h("li", {}, w))) : null,
       facts,
-      act);
+      act].filter(Boolean));
   }
 
   async function copy(text) {
