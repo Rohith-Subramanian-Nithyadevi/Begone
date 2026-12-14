@@ -1023,7 +1023,7 @@
     const rows = shown.map((c) => {
       const size = wcSize(c);
       const sizeText = size != null ? bytes(size) : c.id === "updatecleanup" ? "" : "Windows works it out";
-      const checkStore = c.id === "updatecleanup"
+      const storeBtn = c.id === "updatecleanup"
         ? h("button", { class: "link", disabled: wc.storeBusy, onclick: checkStore }, wc.storeBusy ? "Checking, about a minute…" : wc.store ? "Check again" : "Check size")
         : null;
       return h("label", { class: "wc-row" },
@@ -1034,7 +1034,7 @@
           h("span", { class: "wc-note" }, c.note),
           c.cost ? h("span", { class: "wc-cost" }, c.cost) : null,
           c.id === "updatecleanup" && wc.store ? h("span", { class: "wc-note" }, storeLine(wc.store)) : null),
-        h("span", { class: "wc-size" }, sizeText, checkStore));
+        h("span", { class: "wc-size" }, sizeText, storeBtn));
     });
     const picked = shown.filter((c) => wc.picked.has(c.id));
     const known = picked.reduce((a, c) => a + (wcSize(c) || 0), 0);

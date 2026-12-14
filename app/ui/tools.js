@@ -295,7 +295,7 @@
       const total = flagged.reduce((t, a) => t + a.bytes, 0);
       fbox.replaceChildren(
         h("h2", {}, `${plural(flagged.length, "app")} you don’t seem to use ${flagged.length === 1 ? "is" : "are"} holding ${bytes(total)}`),
-        h("ul", { class: "mem-rows" }, ...flagged.map(memRow)));
+        h("ul", { class: "mem-rows" }, ...flagged.map((a) => memRow(a))));
     }
     $("mem-groups").replaceChildren(...GROUPS.map((g) => {
       const list = s.apps.filter((a) => a.group === g.key && !((a.flag || a.hog) && !a.protected));
@@ -306,7 +306,7 @@
           class: "group-head", type: "button", "aria-expanded": String(open),
           onclick: () => { if (open) memState.open.delete(g.key); else memState.open.add(g.key); renderMemory(); },
         }, h("span", { class: "group-title" }, h("b", {}, g.name), h("small", {}, g.note)), h("span", { class: "group-size" }, bytes(total))),
-        open ? h("ul", { class: "mem-rows" }, ...list.map(memRow)) : null);
+        open ? h("ul", { class: "mem-rows" }, ...list.map((a) => memRow(a))) : null);
     }));
   }
 

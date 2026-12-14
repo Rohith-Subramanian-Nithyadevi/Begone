@@ -547,6 +547,12 @@ pub mod keys {
     static HOOK: Once = Once::new();
     #[cfg(windows)]
     static EAT_UP: AtomicBool = AtomicBool::new(false);
+    /// Win and Shift as the hook has seen them go down and up. Windows' own
+    /// key state can lag behind the hook, so the hook keeps its own.
+    #[cfg(windows)]
+    static WIN: AtomicBool = AtomicBool::new(false);
+    #[cfg(windows)]
+    static SHIFT: AtomicBool = AtomicBool::new(false);
     /// Marks keys Begone sends itself, so the hook lets them pass.
     pub const OURS: usize = 0x00B3_604E;
 
@@ -571,7 +577,8 @@ pub mod keys {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_F23, VK_LWIN, VK_RWIN, VK_SHIFT,
+            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_F23, VK_LSHIFT, VK_LWIN, VK_RSHIFT,
+            VK_RWIN, VK_SHIFT,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
@@ -623,9 +630,22 @@ pub mod keys {
             if code == HC_ACTION as i32 && ON.load(Ordering::SeqCst) {
                 // SAFETY: for WH_KEYBOARD_LL, lparam points at a KBDLLHOOKSTRUCT.
                 let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
+                let pressed = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
+                let vk = k.vkCode as u16;
+                if vk == VK_LWIN.0 || vk == VK_RWIN.0 {
+                    WIN.store(pressed, Ordering::SeqCst);
+                } else if vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0 {
+                    SHIFT.store(pressed, Ordering::SeqCst);
+                }
                 if k.vkCode == VK_F23.0 as u32 && k.dwExtraInfo != OURS {
-                    let pressed = wparam.0 as u32 == WM_KEYDOWN || wparam.0 as u32 == WM_SYSKEYDOWN;
-                    if pressed && (down(VK_LWIN) || down(VK_RWIN)) && down(VK_SHIFT) {
+                    let win = WIN.load(Ordering::SeqCst) || down(VK_LWIN) || down(VK_RWIN);
+                    let shift = SHIFT.load(Ordering::SeqCst) || down(VK_SHIFT);
+                    if pressed && !(win && shift) {
+                        crate::log_line(&format!(
+                            "bar: F23 without Win+Shift (win={win} shift={shift})"
+                        ));
+                    }
+                    if pressed && win && shift {
                         EAT_UP.store(true, Ordering::SeqCst);
                         // A harmless unassigned key, so letting go of Win
                         // doesn't open Start.
