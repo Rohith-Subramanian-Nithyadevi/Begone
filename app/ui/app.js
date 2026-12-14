@@ -27,6 +27,25 @@
       return structuredClone(demo.space(target));
     },
     cancel_space: async () => {},
+    space_folder: async ({ path }) => {
+      await wait(200);
+      const k = Array.from({ length: 24 }, (_, i) => ({ n: `file-${i + 1}.dat`, s: (900 - i * 30) * 1024, f: 1, file: true }));
+      return { n: path, s: k.reduce((a, c) => a + c.s, 0), f: k.length, k };
+    },
+    wincleanup_list: async () => {
+      await wait(300);
+      return [
+        { id: "recycle", name: "Recycle Bin", note: "Files you deleted. Emptying it removes them for good.", bytes: 2.1 * 1024 ** 3, files: 412, admin: false, cost: "You can't get these files back afterwards.", unmeasured: false },
+        { id: "temp", name: "Temporary files", note: "Files apps left in the temporary folders. Like Windows, Begone only removes those untouched for a week.", bytes: 1.4 * 1024 ** 3, files: 9120, admin: false, unmeasured: false },
+        { id: "thumbs", name: "Thumbnails", note: "Small previews File Explorer keeps of your pictures and videos. It makes them again as you browse.", bytes: 310 * 1024 ** 2, files: 9, admin: false, unmeasured: false },
+        { id: "delivery", name: "Delivery Optimization files", note: "Pieces of updates your PC kept to share with other PCs.", bytes: 3.2 * 1024 ** 3, files: 88, admin: true, unmeasured: false },
+        { id: "winupdate", name: "Downloaded Windows updates", note: "Update files Windows downloaded (SoftwareDistribution). Windows downloads again anything it still needs.", bytes: 1.9 * 1024 ** 3, files: 340, admin: true, unmeasured: false },
+        { id: "updatecleanup", name: "Old versions of updated system files", note: "Copies of system files Windows kept after updates (the component store). Check it to see what can go.", bytes: null, files: 0, admin: true, cost: "Updates already installed can't be uninstalled afterwards.", unmeasured: true },
+        { id: "windowsold", name: "Previous Windows installation", note: "Windows.old: your earlier Windows, kept after an upgrade.", bytes: 18.6 * 1024 ** 3, files: 120000, admin: true, cost: "You can't go back to the earlier version of Windows afterwards.", unmeasured: false },
+      ];
+    },
+    wincleanup_run: async ({ ids }) => { await wait(1200); return { done: ids, skipped: 3, notes: ["3 files were left because an app had them open."] }; },
+    component_store_check: async () => { await wait(1500); return { actualSize: 7.9 * 1024 ** 3, sharedWithWindows: 5.4 * 1024 ** 3, backups: 2.0 * 1024 ** 3, cache: 420 * 1024 ** 2, reclaimablePackages: 3, recommended: true }; },
     paths_exist: async ({ paths }) => paths.map(() => true),
     restart_as_admin: async () => { throw new Error("Restarting as administrator works in the Begone app on Windows."); },
     save_state: async ({ key, value }) => { try { localStorage.setItem(`begone-${key}`, JSON.stringify(value)); } catch { /* full */ } },
@@ -658,6 +677,8 @@
       notes.push(`The folders add up to ${bytes(s.overcount)} more than Windows says is used. Compressed files, and files Windows keeps under two names (mostly in the Windows folder), are counted at full size each time.`);
     }
     if (s.cancelled) notes.push("You stopped this scan early, so the totals are only what was counted by then.");
+    const kept = last.report && last.report.protected_left_out;
+    if (kept && kept.count) notes.push(`Begone left out ${plural(kept.count, "folder")} (${bytes(kept.bytes)}) that Windows protects, because Windows would refuse to move them.`);
     $("usage-note").textContent = notes.join(" ");
     $("usage-note").hidden = !notes.length;
 
@@ -790,17 +811,21 @@
 
     $("crumbs").replaceChildren(...state.spaceStack.flatMap((n, i) => {
       const last = i === state.spaceStack.length - 1;
-      const label = i === 0 ? state.last.label : describe(pathOf(n), n).name;
+      const label = n.label || (i === 0 ? state.last.label : describe(pathOf(n), n).name);
       const el = last
         ? h("span", { "aria-current": "page" }, label)
         : h("button", { onclick: () => { state.spaceStack = state.spaceStack.slice(0, i + 1); renderSpace(); } }, label);
       return i ? [h("span", { "aria-hidden": "true" }, "›"), el] : [el];
     }));
-    $("space-title").textContent = d.name;
+    $("space-title").textContent = node.label ? `${node.label} in ${d.name}` : d.name;
     $("space-total").textContent = atRoot && s.isDriveRoot && s.driveTotal
       ? `${bytes(s.driveTotal - s.driveFree)} used, ${bytes(s.driveFree)} free`
       : `${bytes(node.s)} in ${plural(node.f, "file")}`;
-    $("space-note").textContent = d.note || (atRoot ? "Biggest first. Open a folder to see what’s inside it." : path);
+    $("space-note").textContent = node.small === "files"
+      ? `Files directly in ${path} that are too small to list on the overview. Together they take ${bytes(node.s)}.`
+      : node.small === "folders"
+        ? `Folders in ${path} that are too small to list on the overview. Open one to see inside it.`
+        : d.note || (atRoot ? "Biggest first. Open a folder to see what’s inside it." : path);
 
     // Rows: listed items, then the summed rest, then what couldn't be read.
     const rows = [];
@@ -809,8 +834,8 @@
       rows.push({ node: c, size: c.s, path: join(path, c.n), group: groupOfNode.get(c) });
     }
     const g = groupOfNode.get(node) || "other";
-    if (node.l) rows.push({ pseudo: true, name: `${plural(node.lc, "other file")}`, note: "Files in this folder too small to list one by one.", size: node.l, group: g });
-    if (node.r) rows.push({ pseudo: true, name: `${plural(node.rc, "smaller folder")}`, note: "Folders here too small to list one by one.", size: node.r, group: g });
+    if (node.l) rows.push({ pseudo: true, name: `${plural(node.lc, "small file")}`, note: "Too small to list on their own next to the big items here. Open to see every one.", size: node.l, group: g, open: () => openSmall(node, "files") });
+    if (node.r) rows.push({ pseudo: true, name: `${plural(node.rc, "smaller folder")}`, note: "Too small to list on their own next to the big items here. Open to see every one.", size: node.r, group: g, open: () => openSmall(node, "folders") });
     if (atRoot && s.totals.hidden > 0) {
       rows.push({
         pseudo: true, name: "Couldn’t look inside", group: "hidden", size: s.totals.hidden,
@@ -833,10 +858,62 @@
     }
   }
 
+  // Everything in a folder, small items included, read when first opened.
+  async function listFolder(node) {
+    if (node.all) return node.all;
+    const path = pathOf(node);
+    const fresh = await call("space_folder", { path });
+    for (const c of fresh.k || []) {
+      parents.set(c, node);
+      groupOfNode.set(c, classify(segsOf(join(path, c.n))) || groupOfNode.get(node) || "other");
+    }
+    node.all = fresh;
+    return fresh;
+  }
+
+  // A folder the overview listed by size only: list it now, then open it.
+  async function openLazy(n) {
+    $("space-note").textContent = `Opening ${n.n}…`;
+    try {
+      const fresh = await listFolder(n);
+      n.k = fresh.k; n.l = fresh.l; n.lc = fresh.lc; n.r = fresh.r; n.rc = fresh.rc;
+      state.spaceStack.push(n);
+      renderSpace();
+      $("main").scrollTop = 0;
+    } catch (e) { toast(e.message || String(e)); renderSpace(); }
+  }
+
+  // The summed "small files" or "smaller folders" row of a folder, one by one.
+  async function openSmall(node, which) {
+    $("space-note").textContent = "Listing them…";
+    try {
+      const fresh = await listFolder(node);
+      const listed = new Set((node.k || []).map((c) => c.n));
+      const kids = (fresh.k || []).filter((c) => !listed.has(c.n) && (which === "files" ? c.file : !c.file));
+      const view = {
+        n: node.n, s: kids.reduce((a, c) => a + c.s, 0), f: kids.reduce((a, c) => a + c.f, 0),
+        k: kids, label: which === "files" ? "Small files" : "Smaller folders", small: which,
+      };
+      parents.set(view, parents.get(node));
+      groupOfNode.set(view, groupOfNode.get(node));
+      for (const c of kids) parents.set(c, view);
+      state.spaceStack.push(view);
+      renderSpace();
+      $("main").scrollTop = 0;
+    } catch (e) { toast(e.message || String(e)); renderSpace(); }
+  }
+
   function spaceRow(r, base) {
     const color = GROUP[r.group || "other"].color;
     if (r.pseudo) {
-      return h("li", { class: "space-row dim", style: `--seg:${color}` },
+      const go = r.open ? () => r.open() : null;
+      return h("li", {
+        class: `space-row dim${go ? " can-open" : ""}`, style: `--seg:${color}`,
+        tabindex: go ? "0" : null, role: go ? "button" : null,
+        "aria-label": go ? `Open ${r.name}, ${bytes(r.size)}` : null,
+        onclick: go,
+        onkeydown: go ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } } : null,
+      },
         h("span", { class: `swatch${r.group === "hidden" ? " hidden-seg" : ""}` }),
         h("span", { class: "label" }, h("span", { class: "title" }, h("b", {}, r.name)), h("span", { class: "note" }, r.note)),
         h("span", { class: "meter" }, h("span", { style: `width:${Math.max(0.5, pct(r.size, base)).toFixed(2)}%` })),
@@ -846,10 +923,15 @@
     }
     const n = r.node;
     const d = describe(r.path, n);
-    const canOpen = !n.file && n.k && n.k.length;
+    const listedInside = !n.file && n.k && n.k.length;
+    const canOpen = listedInside || (!n.file && !n.x && !r.locked && n.f > 0);
     const clean = r.locked ? [] : findingsUnder(r.path);
     const cleanSum = clean.reduce((a, f) => a + f.size_bytes, 0);
-    const open = () => { if (canOpen) { state.spaceStack.push(n); renderSpace(); $("main").scrollTop = 0; } };
+    const open = () => {
+      if (!canOpen) return;
+      if (!listedInside) { openLazy(n); return; }
+      state.spaceStack.push(n); renderSpace(); $("main").scrollTop = 0;
+    };
     return h("li", {
       class: `space-row${canOpen ? " can-open" : ""}`, style: `--seg:${color}`,
       tabindex: canOpen ? "0" : null, role: canOpen ? "button" : null,
@@ -894,7 +976,142 @@
     return list;
   }
 
+
+  // ---------- Windows' own clean-up (Disk Cleanup and Storage Sense) ----------
+
+  const wc = { list: null, loading: false, picked: new Set(), busy: false, store: null, storeBusy: false, last: null };
+
+  async function loadWinCleanup() {
+    if (wc.loading) return;
+    wc.loading = true;
+    renderWinCleanup();
+    try {
+      const first = !wc.list;
+      wc.list = await call("wincleanup_list");
+      // Start with the two Windows itself treats as safe to clear.
+      if (first) for (const c of wc.list) if ((c.id === "temp" || c.id === "thumbs") && c.bytes) wc.picked.add(c.id);
+      logEvent(`wincleanup listed ${wc.list.length}: ${wc.list.map((c) => `${c.id}=${c.bytes == null ? "?" : bytes(c.bytes)}`).join(" ")}`);
+    } catch (e) {
+      wc.list = [];
+      wc.error = e.message;
+    }
+    wc.loading = false;
+    renderWinCleanup();
+  }
+
+  const wcSize = (c) => {
+    if (c.id === "updatecleanup" && wc.store) return wc.store.backups != null || wc.store.cache != null ? (wc.store.backups || 0) + (wc.store.cache || 0) : null;
+    return c.bytes;
+  };
+
+  function renderWinCleanup() {
+    const box = $("wincleanup");
+    if (!box) return;
+    const head = h("div", { class: "panel-head" },
+      h("div", {},
+        h("h2", { id: "wc-title" }, "Windows’ own clean-up"),
+        h("p", { class: "muted" }, "The same things Disk Cleanup and Storage Sense offer. These are deleted for good, as Windows does it, not moved to the holding area.")),
+      h("button", { class: "btn btn-quiet", disabled: wc.loading || wc.busy, onclick: loadWinCleanup }, wc.loading ? "Measuring…" : "Measure again"));
+    if (!wc.list) { box.replaceChildren(head); return; }
+    if (!wc.list.length) {
+      box.replaceChildren(head, h("p", { class: "muted" }, wc.error ? `Couldn’t read what Windows offers: ${wc.error}` : "Windows offers nothing to clean on this PC."));
+      return;
+    }
+    const elevated = Boolean(state.info && state.info.elevated);
+    const shown = wc.list.filter((c) => !(c.bytes === 0 && !c.unmeasured && c.id !== "recycle"));
+    const empty = wc.list.length - shown.length;
+    const rows = shown.map((c) => {
+      const size = wcSize(c);
+      const sizeText = size != null ? bytes(size) : c.id === "updatecleanup" ? "" : "Windows works it out";
+      const storeBtn = c.id === "updatecleanup"
+        ? h("button", { class: "link", disabled: wc.storeBusy, onclick: checkStore }, wc.storeBusy ? "Checking, about a minute…" : wc.store ? "Check again" : "Check size")
+        : null;
+      return h("label", { class: "wc-row" },
+        h("input", { type: "checkbox", checked: wc.picked.has(c.id), disabled: wc.busy || (c.bytes === 0 && !c.unmeasured), onchange: (e) => { if (e.target.checked) wc.picked.add(c.id); else wc.picked.delete(c.id); renderWinCleanup(); } }),
+        h("span", { class: "wc-main" },
+          h("span", { class: "wc-name" }, c.name,
+            c.admin && !elevated ? h("span", { class: "chip lock", title: "Windows asks for administrator rights before this is cleaned" }, "Needs administrator") : null),
+          h("span", { class: "wc-note" }, c.note),
+          c.cost ? h("span", { class: "wc-cost" }, c.cost) : null,
+          c.id === "updatecleanup" && wc.store ? h("span", { class: "wc-note" }, storeLine(wc.store)) : null),
+        h("span", { class: "wc-size" }, sizeText, storeBtn));
+    });
+    const picked = shown.filter((c) => wc.picked.has(c.id));
+    const known = picked.reduce((a, c) => a + (wcSize(c) || 0), 0);
+    const anyUnknown = picked.some((c) => wcSize(c) == null);
+    const needAdmin = picked.some((c) => c.admin) && !elevated;
+    const foot = h("div", { class: "wc-foot" },
+      h("p", {}, !picked.length ? "Pick what to clean."
+        : `${plural(picked.length, "item")} picked, ${anyUnknown ? "at least " : ""}${bytes(known)}.${needAdmin ? " Windows will ask for administrator rights." : ""}`),
+      h("button", { class: "btn btn-danger", disabled: !picked.length || wc.busy, onclick: runWinCleanup }, wc.busy ? "Cleaning…" : "Delete for good"));
+    box.replaceChildren(head, h("div", { class: "wc-list" }, rows),
+      empty ? h("p", { class: "muted small" }, `${plural(empty, "other item")} Windows lists ${empty === 1 ? "is" : "are"} already empty.`) : null,
+      wc.last ? h("p", { class: "wc-result" }, wc.last) : null,
+      foot);
+  }
+
+  function storeLine(s) {
+    if (s.actualSize == null) return "Windows didn’t report the size. Administrator rights are needed to check it.";
+    const parts = [`The folder holds ${bytes(s.actualSize)}, of which ${bytes(s.sharedWithWindows || 0)} is Windows itself.`];
+    parts.push(s.recommended ? `About ${bytes((s.backups || 0) + (s.cache || 0))} is old copies and cache that can go.` : "Windows says a clean-up isn’t needed now.");
+    return parts.join(" ");
+  }
+
+  async function checkStore(e) {
+    e.preventDefault();
+    wc.storeBusy = true;
+    renderWinCleanup();
+    try {
+      wc.store = await call("component_store_check");
+      logEvent(`wincleanup component store ${wc.store.actualSize == null ? "unknown" : bytes(wc.store.actualSize)}`);
+    } catch (err) { toast(err.message); }
+    wc.storeBusy = false;
+    renderWinCleanup();
+  }
+
+  async function runWinCleanup() {
+    const picked = wc.list.filter((c) => wc.picked.has(c.id));
+    const costs = picked.filter((c) => c.cost).map((c) => `${c.name}: ${c.cost}`);
+    const ok = await confirmBox({
+      title: `Delete ${plural(picked.length, "item")} for good?`,
+      body: [
+        `${picked.map((c) => c.name).join(", ")}.`,
+        "These don’t go to the holding area, so Undo can’t bring them back. Files an app has open are left.",
+        ...costs,
+        picked.some((c) => c.id === "windowsold" || c.id === "updatecleanup") ? "Windows can take several minutes for these." : null,
+      ],
+      ok: "Delete for good",
+      danger: true,
+    });
+    if (!ok) return;
+    const before = picked.reduce((a, c) => a + (wcSize(c) || 0), 0);
+    wc.busy = true;
+    wc.last = null;
+    renderWinCleanup();
+    try {
+      const out = await call("wincleanup_run", { ids: picked.map((c) => c.id) });
+      const prev = new Map(wc.list.map((c) => [c.id, wcSize(c)]));
+      wc.busy = false;
+      await loadWinCleanup();
+      let freed = 0;
+      for (const c of wc.list) if (out.done.includes(c.id) && prev.get(c.id) != null && c.bytes != null) freed += Math.max(0, prev.get(c.id) - c.bytes);
+      for (const id of out.done) wc.picked.delete(id);
+      const missed = picked.filter((c) => !out.done.includes(c.id)).map((c) => c.name);
+      wc.last = [
+        out.done.length ? `Cleaned ${plural(out.done.length, "item")}, about ${bytes(freed)} freed of the ${bytes(before)} measured.` : "Nothing was cleaned.",
+        missed.length ? `Not cleaned: ${missed.join(", ")}.` : null,
+        ...out.notes,
+      ].filter(Boolean).join(" ");
+      logEvent(`wincleanup ran ${out.done.join(",")} freed ${bytes(freed)}`);
+    } catch (e) {
+      wc.busy = false;
+      wc.last = e.message;
+    }
+    renderWinCleanup();
+  }
+
   function renderCleanup() {
+    if (!wc.list && !wc.loading) loadWinCleanup(); else renderWinCleanup();
     const groups = $("groups");
     const empty = $("cleanup-empty");
     const report = state.last && state.last.report;
@@ -994,7 +1211,8 @@
         }),
         h("div", { class: "item-name" },
           h("b", { title: nameOf(f) }, nameOf(f)),
-          h("span", { title: f.path }, held ? `In the holding area since ${date(held.moved_at)}` : where(f.path))),
+          h("span", { title: f.path }, held ? `In the holding area since ${date(held.moved_at)}` : where(f.path),
+            !held && needsAdmin(f) ? h("span", { class: "chip lock", title: "Windows only lets an administrator move this" }, "Needs administrator") : null)),
         h("span", { class: "item-when" }, when),
         h("span", { class: "item-size" }, bytes(f.size_bytes)),
         h("span", { class: "path-row" }, held ? null : sureMeter(f), action),
@@ -1030,6 +1248,51 @@
 
   // ---------- Removing, putting back, deleting ----------
 
+  const needsAdmin = (f) => f.access === "admin" && !(state.info && state.info.elevated);
+
+  // Items Windows will refuse without administrator rights: say so first, and
+  // offer the restart instead of a move that can only fail.
+  async function adminFirst(items) {
+    const locked = items.filter(needsAdmin);
+    if (!locked.length) return items;
+    const rest = items.filter((f) => !needsAdmin(f));
+    const ok = await confirmBox({
+      title: locked.length === 1 ? `“${nameOf(locked[0])}” needs administrator rights` : `${plural(locked.length, "item")} need administrator rights`,
+      body: [
+        "Windows only lets an administrator move these, so Begone would be refused. Restart Begone as administrator, then remove them.",
+        h("ul", {}, locked.slice(0, 12).map((f) => h("li", {}, `${nameOf(f)}, ${bytes(f.size_bytes)}`))),
+        rest.length ? `The other ${plural(rest.length, "item")} can be moved now.` : null,
+      ],
+      ok: "Restart as administrator",
+    });
+    if (ok) {
+      try { await call("restart_as_admin"); } catch (e) { toast(e.message); }
+      return [];
+    }
+    return rest;
+  }
+
+  // What went wrong, item by item, with the one thing that would fix it.
+  async function showFailures(failed, items, retry) {
+    const byPath = new Map(items.map((f) => [f.path, f]));
+    const nameFor = (x) => (byPath.get(x.item) ? nameOf(byPath.get(x.item)) : leaf(x.item));
+    const admin = failed.some((x) => x.kind === "admin");
+    const inUse = failed.some((x) => x.kind === "inUse");
+    logEvent(`move failed ${failed.map((x) => `${x.kind}: ${x.item}`).join("; ")}`);
+    const ok = await confirmBox({
+      title: failed.length === 1 ? `Couldn’t move “${nameFor(failed[0])}”` : `Couldn’t move ${plural(failed.length, "item")}`,
+      body: [
+        h("ul", { class: "fail-list" }, failed.slice(0, 20).map((x) => h("li", {}, h("b", {}, nameFor(x)), h("span", {}, x.error)))),
+        failed.length > 20 ? `and ${plural(failed.length - 20, "more")}.` : null,
+        "Nothing was changed for these. Where Windows stopped a move half way, Begone put every file back.",
+      ],
+      ok: admin ? "Restart as administrator" : inUse ? "Try again" : "OK",
+    });
+    if (!ok) return;
+    if (admin) { try { await call("restart_as_admin"); } catch (e) { toast(e.message); } }
+    else if (inUse && retry) await retry(failed.map((x) => byPath.get(x.item)).filter(Boolean));
+  }
+
   async function removeOne(f) {
     if (f.action === "ReviewOnly") {
       const ok = await confirmBox({
@@ -1056,7 +1319,9 @@
     if (ok) await moveItems(items);
   }
 
-  async function moveItems(items) {
+  async function moveItems(all) {
+    const items = await adminFirst(all);
+    if (!items.length) return;
     const n = items.length;
     $("sel-remove").disabled = true;
     const unlisten = await listen("batch-progress", (e) => {
@@ -1070,8 +1335,8 @@
       const size = moved.reduce((a, f) => a + f.size_bytes, 0);
       render();
       if (res.failed.length) {
-        const first = res.failed[0];
-        toast(`${moved.length ? `Moved ${plural(moved.length, "item")}. ` : ""}Couldn’t move ${plural(res.failed.length, "item")}: ${first.error}`);
+        if (moved.length) toast(`Moved ${plural(moved.length, "item")}, ${bytes(size)}, to the holding area.`);
+        await showFailures(res.failed, items, moveItems);
       } else if (moved.length === 1) {
         const entry = heldEntryFor(moved[0].path);
         toast(`Moved “${nameOf(moved[0])}” to the holding area.`, entry ? { label: "Undo", run: () => putBack(entry) } : null);
@@ -1236,11 +1501,24 @@
       await snap("space");
       const big = (state.last.space.tree.k || []).find((c) => c.k && c.k.length);
       if (big) { state.spaceStack.push(big); renderSpace(); await snap("space-folder"); }
+      // The summed small items, opened one by one.
+      const top = state.last.space.tree;
+      const withSmall = [top, ...(top.k || [])].find((n) => !n.file && (n.l || n.r));
+      if (withSmall) {
+        state.spaceStack = withSmall === top ? [top] : [top, withSmall];
+        await openSmall(withSmall, withSmall.l ? "files" : "folders");
+        const v = state.spaceStack[state.spaceStack.length - 1];
+        logEvent(`space small ${v.k ? v.k.length : 0} items, ${bytes(v.s || 0)}`);
+        await snap("space-small");
+      }
       if (!scopedFindings().length) state.scope = "all";
       show("cleanup");
       const first = visible()[0];
       if (first) { state.open.add(first.id); renderCleanup(); }
       await snap("cleanup");
+      if (wc.loading) { for (let i = 0; i < 60 && wc.loading; i += 1) await wait(500); }
+      $("main").scrollTop = 0;
+      await snap("cleanup-windows");
       show("holding");
       await snap("holding");
     }

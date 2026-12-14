@@ -49,6 +49,12 @@ pub struct AppMem {
     pub protected: bool,
     /// Begone couldn't read it (another user's or a protected process).
     pub hidden_info: bool,
+    /// CPU use smoothed over the last half minute or so, percent of the machine.
+    pub cpu_avg: f32,
+    /// Plain-language reason it looks like it's draining the battery, if it does.
+    pub hog: Option<String>,
+    /// Begone put it in efficiency mode.
+    pub efficient: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -61,6 +67,10 @@ pub struct Snapshot {
     pub apps: Vec<AppMem>,
     pub processes: u32,
     pub micros: u64,
+    /// Running on battery (None: Windows doesn't know, or no battery).
+    pub on_battery: Option<bool>,
+    /// Battery charge, percent, when there is a battery.
+    pub battery: Option<u8>,
 }
 
 /// Programs that are part of Windows and must never be ended from here.
@@ -134,6 +144,36 @@ pub fn judge(group: &str, bytes: u64, cpu: f32, usage: Option<&Usage>, now: u64)
             }
         }
     }
+}
+
+/// Sustained CPU (percent of the whole machine) before a background app is
+/// called out as working hard.
+const HOG_CPU: f32 = 3.0;
+/// Snapshots (two seconds apart) before the average counts.
+const HOG_SAMPLES: u32 = 4;
+
+/// Decide whether a background app is keeping the processor busy. Pure, so
+/// it can be tested.
+pub fn judge_hog(group: &str, protected: bool, cpu_avg: f32, samples: u32) -> Option<String> {
+    if group != "background" || protected || samples < HOG_SAMPLES || cpu_avg < HOG_CPU {
+        return None;
+    }
+    Some(format!(
+        "Keeping the processor busy in the background, about {:.0}% of it on average. That costs battery and makes the fan run.",
+        cpu_avg.round().max(1.0)
+    ))
+}
+
+/// Smoothed CPU per app key: (average, samples).
+static CPU_AVG: Mutex<Option<HashMap<String, (f32, u32)>>> = Mutex::new(None);
+/// Apps Begone put in efficiency mode, by key.
+static EFFICIENT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn smooth(key: &str, cpu: f32, seen: &mut HashMap<String, (f32, u32)>) -> (f32, u32) {
+    let e = seen.entry(key.to_string()).or_insert((cpu, 0));
+    e.0 = if e.1 == 0 { cpu } else { e.0 * 0.8 + cpu * 0.2 };
+    e.1 = e.1.saturating_add(1);
+    *e
 }
 
 struct CpuSample {
@@ -312,6 +352,71 @@ mod win {
         map
     }
 
+    /// On battery, and the charge, when Windows knows.
+    pub fn power() -> (Option<bool>, Option<u8>) {
+        use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+        let mut st = SYSTEM_POWER_STATUS::default();
+        // SAFETY: out-pointer to a local.
+        if unsafe { GetSystemPowerStatus(&mut st) }.is_err() || st.BatteryFlag & 128 != 0 {
+            return (None, None);
+        }
+        let on = match st.ACLineStatus {
+            0 => Some(true),
+            1 => Some(false),
+            _ => None,
+        };
+        (
+            on,
+            (st.BatteryLifePercent <= 100).then_some(st.BatteryLifePercent),
+        )
+    }
+
+    /// Efficiency mode, as Task Manager does it: lowest priority, and Windows
+    /// told to run it on efficient cores at low clock speed. Off restores both.
+    pub fn efficiency(pid: u32, on: bool) -> Result<(), String> {
+        use windows::Win32::System::Threading::{
+            ProcessPowerThrottling, SetPriorityClass, SetProcessInformation, IDLE_PRIORITY_CLASS,
+            NORMAL_PRIORITY_CLASS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+            PROCESS_SET_INFORMATION,
+        };
+        // SAFETY: handle wrapped and closed on drop.
+        let h =
+            unsafe { OpenProcess(PROCESS_SET_INFORMATION, false, pid) }.map_err(|e| e.message())?;
+        let h = Owned(h);
+        let state = PROCESS_POWER_THROTTLING_STATE {
+            Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+            StateMask: if on {
+                PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+            } else {
+                0
+            },
+        };
+        // SAFETY: `state` is the struct this class expects, sized below.
+        unsafe {
+            SetProcessInformation(
+                h.0,
+                ProcessPowerThrottling,
+                (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(),
+                std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            )
+        }
+        .map_err(|e| e.message())?;
+        // SAFETY: open handle with set-information rights.
+        unsafe {
+            SetPriorityClass(
+                h.0,
+                if on {
+                    IDLE_PRIORITY_CLASS
+                } else {
+                    NORMAL_PRIORITY_CLASS
+                },
+            )
+        }
+        .map_err(|e| e.message())
+    }
+
     pub fn end(pid: u32) -> Result<(), String> {
         // SAFETY: handle wrapped and closed on drop.
         let h = unsafe { OpenProcess(PROCESS_TERMINATE, false, pid) }.map_err(|e| e.message())?;
@@ -465,6 +570,9 @@ pub fn snapshot() -> Snapshot {
                 flag: None,
                 protected,
                 hidden_info: !p.readable,
+                cpu_avg: 0.0,
+                hog: None,
+                efficient: false,
             });
             g.pids.push(p.pid);
             g.bytes += p.bytes;
@@ -485,6 +593,11 @@ pub fn snapshot() -> Snapshot {
         drop(last);
 
         let now_s = now_secs();
+        let mut avg = CPU_AVG.lock().unwrap();
+        let seen = avg.get_or_insert_with(HashMap::new);
+        // Forget apps that have closed.
+        seen.retain(|k, _| groups.contains_key(k));
+        let efficient = EFFICIENT.lock().unwrap().clone();
         let mut apps: Vec<AppMem> = groups
             .into_values()
             .map(|mut g| {
@@ -494,9 +607,17 @@ pub fn snapshot() -> Snapshot {
                 if !g.protected {
                     g.flag = judge(g.group, g.bytes, g.cpu, g.usage.as_ref(), now_s);
                 }
+                let (a, n) = smooth(&g.key, g.cpu, seen);
+                g.cpu_avg = a;
+                g.efficient = efficient.contains(&g.key);
+                if !g.efficient {
+                    g.hog = judge_hog(g.group, g.protected, a, n);
+                }
                 g
             })
             .collect();
+        drop(avg);
+        let (on_battery, battery) = win::power();
         apps.sort_by_key(|a| std::cmp::Reverse(a.bytes));
         Snapshot {
             total,
@@ -505,12 +626,15 @@ pub fn snapshot() -> Snapshot {
             processes: procs.len() as u32,
             apps,
             micros: started.elapsed().as_micros() as u64,
+            on_battery,
+            battery,
         }
     }
     #[cfg(not(windows))]
     {
         let _ = &LAST_CPU;
         let _ = usage_map;
+        let _ = (&CPU_AVG, &EFFICIENT, smooth);
         Snapshot {
             total: 0,
             available: 0,
@@ -518,6 +642,8 @@ pub fn snapshot() -> Snapshot {
             apps: Vec::new(),
             processes: 0,
             micros: 0,
+            on_battery: None,
+            battery: None,
         }
     }
 }
@@ -589,9 +715,75 @@ pub fn end_app(key: &str) -> Result<u32, String> {
     }
 }
 
+/// Turn efficiency mode on or off for every process of an app. Refuses
+/// protected ones. Returns how many processes changed.
+pub fn set_efficiency(key: &str, on: bool) -> Result<u32, String> {
+    let snap = snapshot();
+    let app = snap
+        .apps
+        .iter()
+        .find(|a| a.key == key)
+        .ok_or("That app isn't running any more.")?;
+    if app.protected {
+        return Err(format!(
+            "{} is part of Windows or Begone, so Begone leaves it alone.",
+            app.name
+        ));
+    }
+    #[cfg(windows)]
+    {
+        let mut changed = 0;
+        let mut last_err = None;
+        for &pid in &app.pids {
+            match win::efficiency(pid, on) {
+                Ok(()) => changed += 1,
+                Err(e) => last_err = Some(e),
+            }
+        }
+        if changed == 0 {
+            return Err(last_err.map_or("Couldn't change it.".into(), |e| {
+                format!("Windows didn't let Begone change {}: {e}", app.name)
+            }));
+        }
+        let mut list = EFFICIENT.lock().unwrap();
+        list.retain(|k| k != key);
+        if on {
+            list.push(key.to_string());
+        }
+        Ok(changed)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = on;
+        Err("Efficiency mode is a Windows feature.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_background_apps_are_called_out_once_the_average_settles() {
+        let mut seen = HashMap::new();
+        let mut last = (0.0, 0);
+        for _ in 0..6 {
+            last = smooth("x", 12.0, &mut seen);
+        }
+        assert!(judge_hog("background", false, last.0, last.1).is_some());
+        // A short burst doesn't count.
+        let mut seen = HashMap::new();
+        smooth("y", 0.0, &mut seen);
+        smooth("y", 0.0, &mut seen);
+        smooth("y", 0.0, &mut seen);
+        let b = smooth("y", 9.0, &mut seen);
+        assert!(judge_hog("background", false, b.0, b.1).is_none());
+        // Apps with a window, Windows' own and protected ones are left alone.
+        assert!(judge_hog("app", false, 20.0, 10).is_none());
+        assert!(judge_hog("windows", false, 20.0, 10).is_none());
+        assert!(judge_hog("background", true, 20.0, 10).is_none());
+        assert!(judge_hog("background", false, 20.0, 2).is_none());
+    }
 
     #[test]
     fn flags_only_big_background_apps_not_used_lately() {

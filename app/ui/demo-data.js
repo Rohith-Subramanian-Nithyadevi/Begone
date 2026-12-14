@@ -246,10 +246,12 @@ window.BEGONE_DEMO_TOOLS = (() => {
   const KIND = { folders: "folder", documents: "document", pictures: "picture", media: "media", programs: "program", code: "code" };
   let status = { state: "building", method: "fileTable", files: 0, drives: ["C:", "D:"], apps: 0, buildMs: 0, live: false, builtAt: 0, error: null };
 
+  const demoEfficient = new Set();
   const mem = () => {
     const j = () => 0.9 + Math.random() * 0.2;
     const a = (key, name, path, b, cpu, windows, group, usage, flag, extra = {}) => ({
       key, name, path, pids: extra.pids || [1000 + key.length], bytes: Math.round(b * MB * j()), cpu: cpu * j(), windows, group, usage, flag, protected: group === "windows", hiddenInfo: false,
+      cpuAvg: cpu, hog: extra.hog || null, efficient: demoEfficient.has(key),
     });
     const apps = [
       a("chrome", "Google Chrome", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", 2140, 3.2, 2, "app", { runs: 900, focusCount: 2000, focusMs: 9e8, lastRun: now - 60 }, null, { pids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }),
@@ -259,6 +261,7 @@ window.BEGONE_DEMO_TOOLS = (() => {
       a("armoury", "ArmouryCrate", "C:\\Program Files\\ASUS\\ARMOURY CRATE Service\\ArmouryCrate.Service.exe", 190, 0.2, 0, "background", null, "Running in the background. Windows has no record of you opening it."),
       a("edgeupd", "Microsoft Edge (in the background)", "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", 240, 0.0, 0, "background", { runs: 3, focusCount: 0, focusMs: 0, lastRun: null }, "Running in the background. You've never had it open."),
       a("onedrive", "OneDrive", `${home}\\AppData\\Local\\Microsoft\\OneDrive\\OneDrive.exe`, 160, 0.3, 0, "background", { runs: 40, focusCount: 12, focusMs: 2e6, lastRun: now - 2 * day }, null),
+      a("indexer", "Backup Helper", "C:\\Program Files\\BackupHelper\\bhsync.exe", 140, 14.2, 0, "background", { runs: 12, focusCount: 4, focusMs: 1e6, lastRun: now - 9 * day }, null, { hog: demoEfficient.has("indexer") ? null : "Keeping the processor busy in the background, about 14% of it on average. That costs battery and makes the fan run." }),
       a("nvcontainer", "NVIDIA Container", "C:\\Program Files\\NVIDIA Corporation\\NvContainer\\nvcontainer.exe", 90, 0.1, 0, "background", null, "Running in the background. Windows has no record of you opening it."),
       a("dwm", "Desktop Window Manager", "C:\\Windows\\System32\\dwm.exe", 140, 1.2, 0, "windows", null, null),
       a("explorer", "Windows Explorer", "C:\\Windows\\explorer.exe", 180, 0.4, 3, "windows", null, null),
@@ -266,7 +269,7 @@ window.BEGONE_DEMO_TOOLS = (() => {
     ];
     const total = 16 * GB;
     const used = 11.2 * GB * j();
-    return { total, available: total - used, load: Math.round((100 * used) / total), apps, processes: 241, micros: 9100 };
+    return { total, available: total - used, load: Math.round((100 * used) / total), apps, processes: 241, micros: 9100, onBattery: true, battery: 46 };
   };
 
   const startup = [
@@ -319,6 +322,7 @@ window.BEGONE_DEMO_TOOLS = (() => {
     open_app: async () => { throw new Error("Apps open from the Begone app on Windows."); },
     memory_snapshot: async () => mem(),
     memory_end: async () => { await wait(300); return 1; },
+    memory_efficiency: async ({ key, on }) => { await wait(200); if (on) demoEfficient.add(key); else demoEfficient.delete(key); return 1; },
     start_program: async () => {},
     startup_list: async () => { await wait(300); return structuredClone(startup); },
     startup_set: async ({ id, enabled }) => { const i = startup.find((x) => x.id === id); i.enabled = enabled; return structuredClone(i); },

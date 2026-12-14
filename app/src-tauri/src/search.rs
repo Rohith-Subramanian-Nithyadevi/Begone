@@ -89,6 +89,33 @@ pub struct Volume {
     by_record: HashMap<u64, u32>,
     journal: Option<Journal>,
     method: Method,
+    /// (folder, lower-case name) -> entry, built when a folder-listed drive
+    /// first needs to find a file by its path (changes Windows reports).
+    keys: Option<HashMap<u64, u32>>,
+    /// Unix seconds of the full read this came from.
+    built_at: u64,
+    /// The drive's serial number, so a saved list is never used for another
+    /// drive that later gets the same letter.
+    serial: u32,
+    /// Changed since it was last saved.
+    dirty: std::sync::atomic::AtomicBool,
+}
+
+/// One number for (folder, name), to find an entry by its path.
+fn key(parent: u32, low: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in parent.to_le_bytes().iter().chain(low.as_bytes()) {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl Volume {
@@ -101,6 +128,10 @@ impl Volume {
             by_record: HashMap::new(),
             journal: None,
             method,
+            keys: None,
+            built_at: now_secs(),
+            serial: 0,
+            dirty: std::sync::atomic::AtomicBool::new(false),
         };
         // Entry 0 is the drive's root folder.
         v.push(0, "", DIR);
@@ -119,7 +150,11 @@ impl Volume {
             low_len,
             flags,
         });
-        (self.entries.len() - 1) as u32
+        let i = (self.entries.len() - 1) as u32;
+        if let Some(keys) = self.keys.as_mut() {
+            keys.entry(key(parent, clip(&low))).or_insert(i);
+        }
+        i
     }
 
     fn store(&mut self, s: &str) -> (u32, u16) {
@@ -137,6 +172,7 @@ impl Volume {
     }
 
     fn rename(&mut self, i: u32, parent: u32, name: &str) {
+        self.forget_key(i);
         let (name_at, name_len) = self.store(name);
         let (low_at, low_len) = self.store_lower(&name.to_lowercase());
         let noise = self.inherits_noise(parent, &name.to_lowercase());
@@ -150,6 +186,55 @@ impl Volume {
         if noise {
             e.flags |= NOISE;
         }
+        let k = key(parent, clip(&name.to_lowercase()));
+        if let Some(keys) = self.keys.as_mut() {
+            keys.insert(k, i);
+        }
+    }
+
+    /// Mark an entry gone (it and everything under it stop showing).
+    fn remove(&mut self, i: u32) {
+        self.forget_key(i);
+        self.entries[i as usize].flags |= GONE;
+    }
+
+    fn forget_key(&mut self, i: u32) {
+        let e = self.entries[i as usize];
+        let k = key(e.parent, self.low(&e));
+        if let Some(keys) = self.keys.as_mut() {
+            if keys.get(&k) == Some(&i) {
+                keys.remove(&k);
+            }
+        }
+    }
+
+    fn ensure_keys(&mut self) {
+        if self.keys.is_some() {
+            return;
+        }
+        let mut keys = HashMap::with_capacity(self.entries.len());
+        for (i, e) in self.entries.iter().enumerate().skip(1) {
+            if e.flags & GONE == 0 {
+                keys.entry(key(e.parent, self.low(e))).or_insert(i as u32);
+            }
+        }
+        self.keys = Some(keys);
+    }
+
+    /// The live entry called `low` in folder `parent`.
+    fn child(&self, parent: u32, low: &str) -> Option<u32> {
+        let i = *self.keys.as_ref()?.get(&key(parent, low))?;
+        let e = &self.entries[i as usize];
+        (e.flags & GONE == 0 && e.parent == parent && self.low(e) == low).then_some(i)
+    }
+
+    /// The entry at `rel`, a path under the drive's root.
+    fn find(&self, rel: &str) -> Option<u32> {
+        let mut at = 0;
+        for part in rel.split(['\\', '/']).filter(|p| !p.is_empty()) {
+            at = self.child(at, clip(&part.to_lowercase()))?;
+        }
+        Some(at)
     }
 
     fn name(&self, e: &Entry) -> &str {
@@ -271,6 +356,10 @@ pub struct Status {
     pub build_ms: u64,
     /// New and renamed files appear without rebuilding.
     pub live: bool,
+    /// The list was loaded from last time rather than read just now.
+    pub restored: bool,
+    /// A saved list is answering while drives are listed again.
+    pub checking: bool,
     /// Unix seconds of the last full build.
     pub built_at: u64,
     pub error: Option<String>,
@@ -286,6 +375,8 @@ impl Default for Status {
             apps: 0,
             build_ms: 0,
             live: false,
+            restored: false,
+            checking: false,
             built_at: 0,
             error: None,
         }
@@ -308,7 +399,14 @@ fn set_status(f: impl FnOnce(&mut Status)) {
 }
 
 /// Build the index of `roots` in the background unless it is already being
-/// built. `force` rebuilds a ready index.
+/// built. `force` reads every drive again.
+///
+/// Without `force`, each drive's list saved last time is loaded first, so
+/// Fetch answers within a second of starting. A drive read from its file
+/// table then catches up from its change journal, where Windows recorded
+/// every new, renamed and deleted file while Begone was closed. A drive that
+/// was listed folder by folder has no such record, so it is listed again in
+/// the background while the saved list answers searches.
 pub fn start(
     roots: Vec<String>,
     force: bool,
@@ -320,48 +418,69 @@ pub fn start(
         if s.state == "building" || (s.state == "ready" && !force) {
             return;
         }
-        s.state = "building";
+        // A forced refresh of a ready index keeps answering from it.
+        if s.state != "ready" {
+            s.state = "building";
+            s.files = 0;
+        }
         s.error = None;
-        s.files = 0;
         s.drives = roots.clone();
     }
     std::thread::spawn(move || {
         let apps = std::thread::spawn(load_apps);
         let started = Instant::now();
-        let built: Vec<Volume> = roots
-            .par_iter()
-            .filter_map(|r| build_volume(r).ok())
-            .collect();
-        let files: u64 = built.iter().map(|v| v.entries.len() as u64 - 1).sum();
-        let method = if built.iter().all(|v| v.method == Method::FileTable) && !built.is_empty() {
-            Method::FileTable
+        let restored: Vec<Volume> = if force {
+            Vec::new()
         } else {
-            Method::Folders
+            roots.par_iter().filter_map(|r| saved::load(r)).collect()
         };
-        let live = !built.is_empty() && built.iter().all(|v| v.journal.is_some());
-        let ok = !built.is_empty();
-        *INDEX.write().unwrap() = built;
-        let apps = apps.join().unwrap_or_default();
-        let app_count = apps.len();
-        if !apps.is_empty() {
-            *APPS.write().unwrap() = apps;
+        let recheck: Vec<String> = restored
+            .iter()
+            .filter(|v| v.journal.is_none())
+            .map(|v| v.root.clone())
+            .collect();
+        let missing: Vec<String> = roots
+            .iter()
+            .filter(|r| !restored.iter().any(|v| &v.root == *r))
+            .cloned()
+            .collect();
+        if !restored.is_empty() {
+            crate::log_line(&format!(
+                "search: loaded {} saved from last time in {} ms",
+                restored
+                    .iter()
+                    .map(|v| v.root.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                started.elapsed().as_millis()
+            ));
+            *INDEX.write().unwrap() = restored;
+            settle(started, true);
         }
-        set_status(|s| {
-            s.state = if ok { "ready" } else { "failed" };
-            s.method = ok.then_some(method);
-            s.files = files;
-            s.apps = app_count;
-            s.build_ms = started.elapsed().as_millis() as u64;
-            s.live = live;
-            s.built_at = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
-            if !ok {
-                s.error = Some("Begone couldn't read any drive to search.".into());
+        if !missing.is_empty() {
+            let built: Vec<Volume> = missing
+                .par_iter()
+                .filter_map(|r| build_volume(r).ok())
+                .collect();
+            for v in &built {
+                saved::save(v);
             }
-        });
-        if live {
+            {
+                let mut g = INDEX.write().unwrap();
+                if force {
+                    g.clear();
+                }
+                g.extend(built);
+            }
+            settle(started, false);
+        }
+        let apps = apps.join().unwrap_or_default();
+        if !apps.is_empty() {
+            let n = apps.len();
+            *APPS.write().unwrap() = apps;
+            set_status(|s| s.apps = n);
+        }
+        if INDEX.read().unwrap().iter().any(|v| v.journal.is_some()) {
             JOURNAL_THREAD.call_once(|| {
                 std::thread::spawn(|| loop {
                     std::thread::sleep(Duration::from_millis(1000));
@@ -369,6 +488,112 @@ pub fn start(
                 });
             });
         }
+        saved::keep_saving();
+        let folder_drives: Vec<String> = INDEX
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|v| v.journal.is_none())
+            .map(|v| v.root.clone())
+            .collect();
+        for root in &folder_drives {
+            watch::ensure(root);
+        }
+        refresh_live();
+        for root in recheck {
+            relist(root, "check for changes made while Begone was closed");
+        }
+    });
+}
+
+/// Update the status from what the index holds now.
+fn settle(started: Instant, restored: bool) {
+    let g = INDEX.read().unwrap();
+    let ok = !g.is_empty();
+    let files: u64 = g.iter().map(|v| v.entries.len() as u64 - 1).sum();
+    let method = if ok && g.iter().all(|v| v.method == Method::FileTable) {
+        Method::FileTable
+    } else {
+        Method::Folders
+    };
+    let built_at = g.iter().map(|v| v.built_at).min().unwrap_or(0);
+    let drives: Vec<String> = g.iter().map(|v| v.root.clone()).collect();
+    drop(g);
+    set_status(|s| {
+        s.state = if ok { "ready" } else { "failed" };
+        s.method = ok.then_some(method);
+        s.files = files;
+        s.build_ms = started.elapsed().as_millis() as u64;
+        s.built_at = built_at;
+        s.restored = restored;
+        if ok {
+            s.drives = drives;
+        } else {
+            s.error = Some("Begone couldn't read any drive to search.".into());
+        }
+    });
+    refresh_live();
+}
+
+/// Live: every drive follows its change journal or Windows' change notices.
+fn refresh_live() {
+    let g = INDEX.read().unwrap();
+    let live = !g.is_empty()
+        && g.iter()
+            .all(|v| v.journal.is_some() || watch::watching(&v.root));
+    drop(g);
+    set_status(|s| s.live = live);
+}
+
+/// A change Windows reported: (action, path under the drive's root).
+type Event = (u32, String);
+/// Drives being listed again, with the changes reported meanwhile.
+static RELISTING: Mutex<Vec<(String, Vec<Event>)>> = Mutex::new(Vec::new());
+
+/// List a folder-listed drive again in the background; the current list
+/// keeps answering until the new one is ready. Changes Windows reports
+/// meanwhile are applied again to the new list, so none are lost.
+fn relist(root: String, why: &str) {
+    {
+        let mut r = RELISTING.lock().unwrap();
+        if r.iter().any(|(x, _)| *x == root) {
+            return;
+        }
+        r.push((root.clone(), Vec::new()));
+    }
+    crate::log_line(&format!("search: listing {root} again to {why}"));
+    set_status(|s| s.checking = true);
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let fresh = walk_volume(&root);
+        saved::save(&fresh);
+        let replay = {
+            let mut r = RELISTING.lock().unwrap();
+            let mut g = INDEX.write().unwrap();
+            if let Some(v) = g.iter_mut().find(|v| v.root == root) {
+                *v = fresh;
+            }
+            let at = r.iter().position(|(x, _)| *x == root);
+            at.map(|i| r.remove(i).1).unwrap_or_default()
+        };
+        if !replay.is_empty() {
+            on_changes(&root, &replay);
+        }
+        crate::log_line(&format!(
+            "search: {root} listed again in {} s",
+            started.elapsed().as_secs()
+        ));
+        let still = !RELISTING.lock().unwrap().is_empty();
+        let files: u64 = INDEX
+            .read()
+            .unwrap()
+            .iter()
+            .map(|v| v.entries.len() as u64 - 1)
+            .sum();
+        set_status(|s| {
+            s.checking = still;
+            s.files = files;
+        });
     });
 }
 
@@ -376,7 +601,10 @@ fn build_volume(root: &str) -> Result<Volume, String> {
     #[cfg(windows)]
     {
         match ntfs::read_file_table(root) {
-            Ok(v) => return Ok(v),
+            Ok(mut v) => {
+                v.serial = volume_serial(root);
+                return Ok(v);
+            }
             Err(e) => crate::log_line(&format!(
                 "search: {root} file table not readable ({e}); listing folders"
             )),
@@ -385,53 +613,243 @@ fn build_volume(root: &str) -> Result<Volume, String> {
     Ok(walk_volume(root))
 }
 
+/// A file or folder found by listing, with what's inside it.
+struct Item {
+    name: String,
+    dir: bool,
+    hidden: bool,
+    kids: Vec<Item>,
+}
+
+fn walk(dir: &Path) -> Vec<Item> {
+    let Some(list) = crate::space::list(dir) else {
+        return Vec::new();
+    };
+    list.into_par_iter()
+        .filter(|e| !e.link)
+        .map(|e| {
+            let kids = if e.dir {
+                walk(&dir.join(&e.name))
+            } else {
+                Vec::new()
+            };
+            Item {
+                hidden: e.hidden,
+                name: e.name,
+                dir: e.dir,
+                kids,
+            }
+        })
+        .collect()
+}
+
+/// Add `items` under `parent`. With path lookup on, names already there are
+/// kept, not added twice. Returns how many were added.
+fn flatten(v: &mut Volume, parent: u32, items: Vec<Item>) -> i64 {
+    let mut added = 0;
+    for it in items {
+        let low = it.name.to_lowercase();
+        if let Some(i) = v.keys.as_ref().and(v.child(parent, clip(&low))) {
+            added += flatten(v, i, it.kids);
+            continue;
+        }
+        let mut flags = if it.dir { DIR } else { 0 };
+        if it.hidden {
+            flags |= HIDDEN;
+        }
+        if v.inherits_noise(parent, &low) {
+            flags |= NOISE;
+        }
+        let i = v.push(parent, &it.name, flags);
+        added += 1 + flatten(v, i, it.kids);
+    }
+    added
+}
+
 /// Fallback: list every folder in parallel.
 pub fn walk_volume(root: &str) -> Volume {
-    struct Item {
-        name: String,
-        dir: bool,
-        hidden: bool,
-        kids: Vec<Item>,
-    }
-    fn walk(dir: &Path) -> Vec<Item> {
-        let Some(list) = crate::space::list(dir) else {
-            return Vec::new();
-        };
-        list.into_par_iter()
-            .filter(|e| !e.link)
-            .map(|e| {
-                let kids = if e.dir {
-                    walk(&dir.join(&e.name))
-                } else {
-                    Vec::new()
-                };
-                Item {
-                    hidden: e.hidden,
-                    name: e.name,
-                    dir: e.dir,
-                    kids,
-                }
-            })
-            .collect()
-    }
-    fn flatten(v: &mut Volume, parent: u32, items: Vec<Item>) {
-        for it in items {
-            let low = it.name.to_lowercase();
-            let mut flags = if it.dir { DIR } else { 0 };
-            if it.hidden {
-                flags |= HIDDEN;
-            }
-            if v.inherits_noise(parent, &low) {
-                flags |= NOISE;
-            }
-            let i = v.push(parent, &it.name, flags);
-            flatten(v, i, it.kids);
-        }
-    }
     let mut v = Volume::new(root, Method::Folders);
+    v.serial = volume_serial(root);
     let items = walk(Path::new(root));
     flatten(&mut v, 0, items);
     v
+}
+
+/// The drive's serial number, or 0 when it can't be read.
+fn volume_serial(root: &str) -> u32 {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Storage::FileSystem::GetVolumeInformationW;
+        let mut serial = 0u32;
+        // SAFETY: valid path; only the serial number is asked for.
+        let ok = unsafe {
+            GetVolumeInformationW(
+                &HSTRING::from(root),
+                None,
+                Some(&mut serial),
+                None,
+                None,
+                None,
+            )
+        };
+        if ok.is_ok() {
+            return serial;
+        }
+    }
+    let _ = root;
+    0
+}
+
+/// Changes Windows reported on a folder-listed drive: (action, path under
+/// the root). Actions: 1 added, 2 removed, 4 renamed from, 5 renamed to.
+pub(crate) fn on_changes(root: &str, events: &[(u32, String)]) {
+    {
+        let mut r = RELISTING.lock().unwrap();
+        if let Some((_, q)) = r.iter_mut().find(|(x, _)| x == root) {
+            q.extend(events.iter().cloned());
+        }
+    }
+    // Read what was added from the disk first, outside the lock.
+    enum Step {
+        Add(String, Option<(bool, bool, Vec<Item>)>),
+        Remove(String),
+        Rename(String, String, Option<(bool, bool, Vec<Item>)>),
+    }
+    let base = Path::new(root);
+    let look = |rel: &str| -> Option<(bool, bool, Vec<Item>)> {
+        let path = base.join(rel);
+        let m = std::fs::symlink_metadata(&path).ok()?;
+        #[cfg(windows)]
+        let (hidden, link) = {
+            use std::os::windows::fs::MetadataExt;
+            let a = m.file_attributes();
+            (a & 0x6 != 0, a & 0x400 != 0)
+        };
+        #[cfg(not(windows))]
+        let (hidden, link) = (
+            path.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.')),
+            m.file_type().is_symlink(),
+        );
+        if link {
+            return None;
+        }
+        let dir = m.is_dir();
+        let kids = if dir { walk(&path) } else { Vec::new() };
+        Some((dir, hidden, kids))
+    };
+    let mut steps = Vec::new();
+    let mut i = 0;
+    while i < events.len() {
+        let (action, rel) = &events[i];
+        match action {
+            1 => steps.push(Step::Add(rel.clone(), look(rel))),
+            2 => steps.push(Step::Remove(rel.clone())),
+            4 => {
+                if let Some((5, to)) = events.get(i + 1) {
+                    steps.push(Step::Rename(rel.clone(), to.clone(), look(to)));
+                    i += 1;
+                } else {
+                    steps.push(Step::Remove(rel.clone()));
+                }
+            }
+            5 => steps.push(Step::Add(rel.clone(), look(rel))),
+            _ => {}
+        }
+        i += 1;
+    }
+    let split = |rel: &str| -> (String, String) {
+        let rel = rel.trim_end_matches(['\\', '/']);
+        match rel.rfind(['\\', '/']) {
+            Some(at) => (rel[..at].to_string(), rel[at + 1..].to_string()),
+            None => (String::new(), rel.to_string()),
+        }
+    };
+    let mut g = INDEX.write().unwrap();
+    let Some(v) = g.iter_mut().find(|v| v.root == root && v.journal.is_none()) else {
+        return;
+    };
+    v.ensure_keys();
+    let mut net = 0i64;
+    // The folder at `rel`, adding it (and the folders above it) if missing.
+    fn folder(v: &mut Volume, base: &Path, rel: &str, depth: u32) -> Option<u32> {
+        if let Some(i) = v.find(rel) {
+            return Some(i);
+        }
+        if depth > 64 || !base.join(rel).is_dir() {
+            return None;
+        }
+        let rel = rel.trim_end_matches(['\\', '/']);
+        let (up, name) = match rel.rfind(['\\', '/']) {
+            Some(at) => (&rel[..at], &rel[at + 1..]),
+            None => ("", rel),
+        };
+        let parent = folder(v, base, up, depth + 1)?;
+        let low = name.to_lowercase();
+        let mut flags = DIR;
+        if v.inherits_noise(parent, &low) {
+            flags |= NOISE;
+        }
+        Some(v.push(parent, name, flags))
+    }
+    for step in steps {
+        match step {
+            Step::Add(rel, Some((dir, hidden, kids))) => {
+                let (up, name) = split(&rel);
+                let Some(parent) = folder(v, base, &up, 0) else {
+                    continue;
+                };
+                let item = Item {
+                    name,
+                    dir,
+                    hidden,
+                    kids,
+                };
+                net += flatten(v, parent, vec![item]);
+            }
+            Step::Add(_, None) => {}
+            Step::Remove(rel) => {
+                if let Some(i) = v.find(&rel).filter(|&i| i != 0) {
+                    v.remove(i);
+                    net -= 1;
+                }
+            }
+            Step::Rename(from, to, found) => {
+                let (up, name) = split(&to);
+                match (v.find(&from).filter(|&i| i != 0), folder(v, base, &up, 0)) {
+                    (Some(i), Some(parent))
+                        if v.child(parent, clip(&name.to_lowercase())).is_none() =>
+                    {
+                        v.rename(i, parent, &name);
+                    }
+                    (old, parent) => {
+                        if let Some(i) = old {
+                            v.remove(i);
+                            net -= 1;
+                        }
+                        if let (Some(parent), Some((dir, hidden, kids))) = (parent, found) {
+                            net += flatten(
+                                v,
+                                parent,
+                                vec![Item {
+                                    name,
+                                    dir,
+                                    hidden,
+                                    kids,
+                                }],
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+    drop(g);
+    if net != 0 {
+        set_status(|s| s.files = (s.files as i64 + net).max(0) as u64);
+    }
 }
 
 /// Apply new changes from every drive's change journal.
@@ -456,6 +874,9 @@ fn follow_journals() {
                         if let Some(j) = v.journal.as_mut() {
                             j.next = new_next;
                         }
+                        if !changes.is_empty() {
+                            v.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+                        }
                         drop(g);
                         if added != 0 {
                             set_status(|s| s.files = (s.files as i64 + added).max(0) as u64);
@@ -469,11 +890,17 @@ fn follow_journals() {
                     set_status(|s| s.live = false);
                     // The journal wrapped or was reset: read the whole table again.
                     if let Ok(fresh) = build_volume(&root) {
+                        saved::save(&fresh);
+                        let folders = fresh.journal.is_none();
                         let mut g = INDEX.write().unwrap();
                         if let Some(v) = g.iter_mut().find(|v| v.root == root) {
                             *v = fresh;
                         }
-                        set_status(|s| s.live = true);
+                        drop(g);
+                        if folders {
+                            watch::ensure(&root);
+                        }
+                        refresh_live();
                     }
                 }
             }
@@ -767,15 +1194,445 @@ pub fn memory_bytes() -> u64 {
             (v.names.capacity()
                 + v.lower.capacity()
                 + v.entries.capacity() * std::mem::size_of::<Entry>()
-                + v.by_record.capacity() * 16) as u64
+                + v.by_record.capacity() * 16
+                + v.keys.as_ref().map_or(0, |k| k.capacity() * 16)) as u64
         })
         .sum()
 }
 
-/// Drop the index. It is built again the next time Fetch is opened.
+/// Drop the index and its saved copy. It is read again the next time
+/// Fetch is opened.
 pub fn clear() {
     *INDEX.write().unwrap() = Vec::new();
+    saved::forget();
     set_status(|s| *s = Status::default());
+}
+
+/// Where the saved lists go (Begone's own app folder).
+pub fn keep_in(dir: std::path::PathBuf) {
+    *saved::DIR.lock().unwrap() = Some(dir);
+}
+
+/// Save what changed now (Begone is closing).
+pub fn save_now() {
+    saved::save_dirty();
+}
+
+/// Size of the saved lists on disk.
+pub fn saved_bytes() -> u64 {
+    saved::bytes()
+}
+
+mod saved {
+    //! Each drive's list, saved between runs: the names, the folder each
+    //! entry is in, and where the change journal was read up to. Packed and
+    //! compressed; a million names take about 15 MB. Anything that doesn't
+    //! check out (another drive, another version, a cut-off file) is ignored
+    //! and the drive is read again.
+    use super::*;
+    use std::io::{Read, Write};
+    use std::path::PathBuf;
+    use std::sync::atomic::Ordering;
+
+    pub static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
+    static SAVER: std::sync::Once = std::sync::Once::new();
+    const MAGIC: &[u8; 8] = b"BGFETCH1";
+
+    fn file_for(root: &str) -> Option<PathBuf> {
+        let dir = DIR.lock().unwrap().clone()?;
+        let tag: String = root.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        let tag = if tag.len() <= 2 {
+            tag
+        } else {
+            // A folder (tests): keep it short and unique.
+            format!("{:016x}", key(0, &root.to_lowercase()))
+        };
+        Some(dir.join(format!("fetch-{tag}.idx")))
+    }
+
+    fn encode(v: &Volume) -> Vec<u8> {
+        let mut b =
+            Vec::with_capacity(v.entries.len() * 11 + v.names.len() + v.by_record.len() * 12 + 64);
+        let put32 = |b: &mut Vec<u8>, x: u32| b.extend_from_slice(&x.to_le_bytes());
+        let put64 = |b: &mut Vec<u8>, x: u64| b.extend_from_slice(&x.to_le_bytes());
+        put32(&mut b, v.root.len() as u32);
+        b.extend_from_slice(v.root.as_bytes());
+        b.push(match v.method {
+            Method::FileTable => 1,
+            Method::Folders => 2,
+        });
+        match &v.journal {
+            Some(j) => {
+                b.push(1);
+                put64(&mut b, j.id);
+                put64(&mut b, j.next as u64);
+            }
+            None => {
+                b.push(0);
+                put64(&mut b, 0);
+                put64(&mut b, 0);
+            }
+        }
+        put64(&mut b, v.built_at);
+        put32(&mut b, v.serial);
+        put32(&mut b, v.entries.len() as u32);
+        for e in &v.entries {
+            put32(&mut b, e.parent);
+            put32(&mut b, e.name);
+            b.extend_from_slice(&e.name_len.to_le_bytes());
+            b.push(e.flags);
+        }
+        put64(&mut b, v.names.len() as u64);
+        b.extend_from_slice(v.names.as_bytes());
+        put32(&mut b, v.by_record.len() as u32);
+        for (r, i) in &v.by_record {
+            put64(&mut b, *r);
+            put32(&mut b, *i);
+        }
+        b
+    }
+
+    struct Cursor<'a>(&'a [u8], usize);
+    impl Cursor<'_> {
+        fn take(&mut self, n: usize) -> Option<&[u8]> {
+            let s = self.0.get(self.1..self.1.checked_add(n)?)?;
+            self.1 += n;
+            Some(s)
+        }
+        fn u8(&mut self) -> Option<u8> {
+            Some(self.take(1)?[0])
+        }
+        fn u16(&mut self) -> Option<u16> {
+            Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
+        }
+        fn u32(&mut self) -> Option<u32> {
+            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+        }
+        fn u64(&mut self) -> Option<u64> {
+            Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        }
+    }
+
+    fn decode(b: &[u8]) -> Option<Volume> {
+        let mut c = Cursor(b, 0);
+        let n = c.u32()? as usize;
+        let root = std::str::from_utf8(c.take(n)?).ok()?.to_string();
+        let method = match c.u8()? {
+            1 => Method::FileTable,
+            2 => Method::Folders,
+            _ => return None,
+        };
+        let has_journal = c.u8()? == 1;
+        let (id, next) = (c.u64()?, c.u64()? as i64);
+        let built_at = c.u64()?;
+        let serial = c.u32()?;
+        let count = c.u32()? as usize;
+        if count == 0 || count > b.len() / 11 {
+            return None;
+        }
+        let mut raw = Vec::with_capacity(count);
+        for _ in 0..count {
+            raw.push((c.u32()?, c.u32()?, c.u16()?, c.u8()?));
+        }
+        let names_len = usize::try_from(c.u64()?).ok()?;
+        let names = std::str::from_utf8(c.take(names_len)?).ok()?.to_string();
+        let records = c.u32()? as usize;
+        if records > b.len() / 12 {
+            return None;
+        }
+        let mut by_record = HashMap::with_capacity(records);
+        for _ in 0..records {
+            let (r, i) = (c.u64()?, c.u32()?);
+            if i as usize >= count {
+                return None;
+            }
+            by_record.insert(r, i);
+        }
+        let mut v = Volume::new(&root, method);
+        v.entries.clear();
+        v.lower.clear();
+        v.names = names;
+        v.entries.reserve(count);
+        v.lower.reserve(v.names.len());
+        for (parent, name, name_len, flags) in raw {
+            // The sentinel for "no parent" points one past the end.
+            if parent as usize > count {
+                return None;
+            }
+            let text = v
+                .names
+                .get(name as usize..name as usize + name_len as usize)?;
+            let low = text.to_lowercase();
+            let low = clip(&low);
+            let at = v.lower.len() as u32;
+            v.lower.push_str(low);
+            v.entries.push(Entry {
+                parent,
+                name,
+                low: at,
+                name_len,
+                low_len: low.len() as u16,
+                flags,
+            });
+        }
+        v.by_record = by_record;
+        v.journal = has_journal.then_some(Journal { id, next });
+        v.built_at = built_at;
+        v.serial = serial;
+        Some(v)
+    }
+
+    /// Write `v` to its file, replacing the old one only once the new one is
+    /// complete.
+    pub fn save(v: &Volume) {
+        let Some(path) = file_for(&v.root) else {
+            return;
+        };
+        let started = Instant::now();
+        let body = encode(v);
+        v.dirty.store(false, Ordering::Relaxed);
+        write(&path, &body, &v.root, started);
+    }
+
+    fn write(path: &Path, body: &[u8], root: &str, started: Instant) {
+        let tmp = path.with_extension("idx.new");
+        let result = (|| -> std::io::Result<()> {
+            let mut f = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+            f.write_all(MAGIC)?;
+            let mut z = flate2::write::DeflateEncoder::new(f, flate2::Compression::fast());
+            z.write_all(body)?;
+            z.finish()?.flush()?;
+            std::fs::rename(&tmp, path)
+        })();
+        match result {
+            Ok(()) => crate::log_line(&format!(
+                "search: saved {root} ({} KB) in {} ms",
+                std::fs::metadata(path).map_or(0, |m| m.len() / 1024),
+                started.elapsed().as_millis()
+            )),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                crate::log_line(&format!("search: couldn't save {root}: {e}"));
+            }
+        }
+    }
+
+    pub fn load(root: &str) -> Option<Volume> {
+        let path = file_for(root)?;
+        let f = std::fs::File::open(&path).ok()?;
+        let mut r = std::io::BufReader::new(f);
+        let mut magic = [0u8; 8];
+        r.read_exact(&mut magic).ok()?;
+        if &magic != MAGIC {
+            return None;
+        }
+        let mut body = Vec::new();
+        flate2::read::DeflateDecoder::new(r)
+            .read_to_end(&mut body)
+            .ok()?;
+        let Some(v) = decode(&body) else {
+            crate::log_line(&format!("search: saved list for {root} didn't check out"));
+            return None;
+        };
+        let serial = volume_serial(root);
+        if v.root != root || (serial != 0 && v.serial != serial) {
+            crate::log_line(&format!(
+                "search: saved list for {root} is for another drive"
+            ));
+            return None;
+        }
+        Some(v)
+    }
+
+    /// Save every drive that changed since it was last saved.
+    pub fn save_dirty() {
+        let jobs: Vec<(PathBuf, Vec<u8>, String)> = INDEX
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|v| v.dirty.swap(false, Ordering::Relaxed))
+            .filter_map(|v| Some((file_for(&v.root)?, encode(v), v.root.clone())))
+            .collect();
+        for (path, body, root) in jobs {
+            write(&path, &body, &root, Instant::now());
+        }
+    }
+
+    /// Every few minutes, save the drives that changed.
+    pub fn keep_saving() {
+        SAVER.call_once(|| {
+            std::thread::spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(180));
+                save_dirty();
+            });
+        });
+    }
+
+    fn files() -> Vec<PathBuf> {
+        let Some(dir) = DIR.lock().unwrap().clone() else {
+            return Vec::new();
+        };
+        std::fs::read_dir(dir)
+            .map(|rd| {
+                rd.flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.file_name()
+                            .and_then(|n| n.to_str())
+                            .is_some_and(|n| n.starts_with("fetch-") && n.contains(".idx"))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn forget() {
+        for p in files() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    pub fn bytes() -> u64 {
+        files()
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| m.len())
+            .sum()
+    }
+}
+
+mod watch {
+    //! Windows' change notices for drives listed folder by folder (no
+    //! administrator rights): one thread per drive asks Windows to report
+    //! every file and folder added, removed or renamed anywhere on it.
+    use super::*;
+
+    static WATCHED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    pub fn watching(root: &str) -> bool {
+        WATCHED.lock().unwrap().iter().any(|r| r == root)
+    }
+
+    pub fn ensure(root: &str) {
+        {
+            let mut w = WATCHED.lock().unwrap();
+            if w.iter().any(|r| r == root) {
+                return;
+            }
+            w.push(root.to_string());
+        }
+        #[cfg(windows)]
+        {
+            let root = root.to_string();
+            std::thread::spawn(move || {
+                run(&root);
+                WATCHED.lock().unwrap().retain(|r| *r != root);
+                refresh_live();
+            });
+        }
+    }
+
+    #[cfg(windows)]
+    fn run(root: &str) {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::Storage::FileSystem::{
+            CreateFileW, ReadDirectoryChangesW, FILE_FLAG_BACKUP_SEMANTICS, FILE_LIST_DIRECTORY,
+            FILE_NOTIFY_CHANGE_DIR_NAME, FILE_NOTIFY_CHANGE_FILE_NAME, FILE_SHARE_DELETE,
+            FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+        };
+        // SAFETY: valid path; the handle is closed below.
+        let h = match unsafe {
+            CreateFileW(
+                &HSTRING::from(root),
+                FILE_LIST_DIRECTORY.0,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                None,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS,
+                None,
+            )
+        } {
+            Ok(h) => h,
+            Err(e) => {
+                crate::log_line(&format!(
+                    "search: can't follow changes on {root}: {}",
+                    e.message()
+                ));
+                return;
+            }
+        };
+        crate::log_line(&format!("search: following changes on {root}"));
+        // DWORD-aligned, as Windows asks.
+        let mut buf = vec![0u32; 128 * 1024];
+        loop {
+            let mut got = 0u32;
+            // SAFETY: the buffer is ours and sized as passed; synchronous call.
+            let r = unsafe {
+                ReadDirectoryChangesW(
+                    h,
+                    buf.as_mut_ptr().cast(),
+                    (buf.len() * 4) as u32,
+                    true,
+                    FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+                    Some(&mut got),
+                    None,
+                    None,
+                )
+            };
+            if let Err(e) = r {
+                crate::log_line(&format!(
+                    "search: stopped following {root}: {}",
+                    e.message()
+                ));
+                break;
+            }
+            if got == 0 {
+                // Too much changed at once for Windows to list: list again.
+                relist(root.to_string(), "catch up after a burst of changes");
+                continue;
+            }
+            let bytes: &[u8] = bytemuck_bytes(&buf, got as usize);
+            let events = parse(bytes);
+            if !events.is_empty() {
+                on_changes(root, &events);
+            }
+        }
+        // SAFETY: our own handle.
+        unsafe {
+            let _ = CloseHandle(h);
+        }
+    }
+
+    #[cfg(windows)]
+    fn bytemuck_bytes(buf: &[u32], len: usize) -> &[u8] {
+        // SAFETY: u32s viewed as bytes, within the buffer.
+        unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len.min(buf.len() * 4)) }
+    }
+
+    /// FILE_NOTIFY_INFORMATION records: next offset, action, name length,
+    /// then the name relative to the watched folder.
+    pub fn parse(b: &[u8]) -> Vec<(u32, String)> {
+        let rd32 = |at: usize| -> Option<u32> {
+            Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
+        };
+        let mut out = Vec::new();
+        let mut at = 0usize;
+        while let (Some(next), Some(action), Some(len)) = (rd32(at), rd32(at + 4), rd32(at + 8)) {
+            if let Some(name) = b.get(at + 12..at + 12 + len as usize) {
+                let units: Vec<u16> = name
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                out.push((action, String::from_utf16_lossy(&units)));
+            }
+            if next == 0 {
+                break;
+            }
+            at += next as usize;
+        }
+        out
+    }
 }
 
 /// Is this one of the Start menu apps Fetch found?
@@ -1129,6 +1986,7 @@ mod tests {
         fs::write(d.join("Projects/begone/main.rs"), b"x").unwrap();
 
         let root = format!("{}{}", d.display(), std::path::MAIN_SEPARATOR);
+        let _turn = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         set_index(vec![walk_volume(&root)]);
         set_apps(vec![App {
             name: "Report Builder".into(),
@@ -1157,6 +2015,157 @@ mod tests {
         assert!(known_app("Contoso.Report!App"));
         assert!(!known_app("calc.exe"));
         let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Tests that swap the shared index take turns.
+    static SHARED: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn saved_list_comes_back_and_follows_changes() {
+        let _turn = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("begone-keep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("drive/Downloads")).unwrap();
+        fs::create_dir_all(d.join("store")).unwrap();
+        fs::write(d.join("drive/Downloads/Invoice March.pdf"), b"x").unwrap();
+        let root = format!("{}{}", d.join("drive").display(), std::path::MAIN_SEPARATOR);
+        keep_in(d.join("store"));
+
+        // Saved, then loaded: same names, same paths.
+        let v = walk_volume(&root);
+        let count = v.entries.len();
+        saved::save(&v);
+        let back = saved::load(&root).expect("saved list loads");
+        assert_eq!(back.entries.len(), count);
+        assert_eq!(back.method, Method::Folders);
+        set_index(vec![back]);
+        let r = search("invoice", Kind::All, 10);
+        assert_eq!(r.hits.len(), 1);
+        assert!(r.hits[0].path.ends_with("Invoice March.pdf"));
+
+        // A download arrives, in a folder that didn't exist before.
+        fs::create_dir_all(d.join("drive/Downloads/Trip")).unwrap();
+        fs::write(d.join("drive/Downloads/Trip/boarding pass.pdf"), b"x").unwrap();
+        on_changes(&root, &[(1, "Downloads/Trip/boarding pass.pdf".into())]);
+        let r = search("boarding", Kind::All, 10);
+        assert_eq!(r.hits.len(), 1, "new file found from the change notice");
+        assert!(r.hits[0].path.contains("Trip"));
+        // Reported twice (the folder, then the file): still listed once.
+        on_changes(
+            &root,
+            &[
+                (1, "Downloads/Trip".into()),
+                (1, "Downloads/Trip/boarding pass.pdf".into()),
+            ],
+        );
+        assert_eq!(search("boarding", Kind::All, 10).hits.len(), 1);
+
+        // Renamed, then removed.
+        fs::rename(
+            d.join("drive/Downloads/Trip/boarding pass.pdf"),
+            d.join("drive/Downloads/Trip/ticket.pdf"),
+        )
+        .unwrap();
+        on_changes(
+            &root,
+            &[
+                (4, "Downloads/Trip/boarding pass.pdf".into()),
+                (5, "Downloads/Trip/ticket.pdf".into()),
+            ],
+        );
+        assert_eq!(search("boarding", Kind::All, 10).hits.len(), 0);
+        assert_eq!(search("ticket", Kind::All, 10).hits.len(), 1);
+        fs::remove_file(d.join("drive/Downloads/Trip/ticket.pdf")).unwrap();
+        on_changes(&root, &[(2, "Downloads/Trip/ticket.pdf".into())]);
+        assert_eq!(search("ticket", Kind::All, 10).hits.len(), 0);
+
+        // A folder moved in from elsewhere arrives as one notice: its contents count too.
+        fs::create_dir_all(d.join("drive/Photos 2026/Goa")).unwrap();
+        fs::write(d.join("drive/Photos 2026/Goa/beach.jpg"), b"x").unwrap();
+        on_changes(&root, &[(1, "Photos 2026".into())]);
+        assert_eq!(search("beach", Kind::All, 10).hits.len(), 1);
+
+        // What changed is saved too.
+        save_now();
+        let again = saved::load(&root).unwrap();
+        set_index(vec![again]);
+        assert_eq!(search("beach", Kind::All, 10).hits.len(), 1);
+        assert_eq!(search("ticket", Kind::All, 10).hits.len(), 0);
+
+        // A damaged file is ignored, never trusted.
+        let file = fs::read_dir(d.join("store"))
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path();
+        let mut bytes = fs::read(&file).unwrap();
+        bytes.truncate(bytes.len() / 2);
+        fs::write(&file, bytes).unwrap();
+        assert!(saved::load(&root).is_none());
+
+        clear();
+        assert_eq!(saved_bytes(), 0, "clearing Fetch removes the saved list");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    /// Windows' own change notices reach the index: a file saved into a
+    /// watched folder shows up, and goes when it's deleted.
+    #[cfg(windows)]
+    #[test]
+    fn windows_change_notices_reach_fetch() {
+        let _turn = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("begone-watch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(d.join("Downloads")).unwrap();
+        let root = format!("{}\\", d.display());
+        set_index(vec![walk_volume(&root)]);
+        watch::ensure(&root);
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(watch::watching(&root));
+        fs::write(d.join("Downloads").join("quarterly-plan.xlsx"), b"x").unwrap();
+        let mut found = 0;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            found = search("quarterly-plan", Kind::All, 5).hits.len();
+            if found == 1 {
+                break;
+            }
+        }
+        assert_eq!(found, 1, "a new download shows up without listing again");
+        fs::remove_file(d.join("Downloads").join("quarterly-plan.xlsx")).unwrap();
+        let mut gone = false;
+        for _ in 0..40 {
+            std::thread::sleep(Duration::from_millis(100));
+            if search("quarterly-plan", Kind::All, 5).hits.is_empty() {
+                gone = true;
+                break;
+            }
+        }
+        assert!(gone, "a deleted file goes");
+    }
+
+    #[test]
+    fn change_notices_parse() {
+        let mut b = Vec::new();
+        let name: Vec<u8> = "a\\b.txt"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        b.extend_from_slice(&((12 + name.len() + 2) as u32).to_le_bytes());
+        b.extend_from_slice(&1u32.to_le_bytes());
+        b.extend_from_slice(&(name.len() as u32).to_le_bytes());
+        b.extend_from_slice(&name);
+        b.extend_from_slice(&[0, 0]);
+        let second: Vec<u8> = "c".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        b.extend_from_slice(&0u32.to_le_bytes());
+        b.extend_from_slice(&2u32.to_le_bytes());
+        b.extend_from_slice(&(second.len() as u32).to_le_bytes());
+        b.extend_from_slice(&second);
+        assert_eq!(
+            watch::parse(&b),
+            vec![(1, "a\\b.txt".to_string()), (2, "c".to_string())]
+        );
     }
 
     #[test]
@@ -1223,6 +2232,7 @@ mod tests {
         if std::env::var_os("BEGONE_TEST_SEARCH").is_none() {
             return;
         }
+        let _turn = SHARED.lock().unwrap_or_else(|e| e.into_inner());
         let started = Instant::now();
         let v = build_volume("C:\\").expect("C: index");
         let took = started.elapsed();

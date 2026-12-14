@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4]
   pull_request:
   workflow_dispatch:
 
@@ -76,6 +76,9 @@ jobs:
           BEGONE_ALLOW_VHD: "1"
         run: |
           New-Item -ItemType Directory -Force screenshots | Out-Null
+          # A program with no window that keeps the processor busy, so Memory
+          # has something to call out.
+          $busy = Start-Process pwsh -ArgumentList "-NoProfile","-Command","while (`$true) { }" -WindowStyle Hidden -PassThru
           $app = Start-Process dist/begone-app.exe -PassThru
           $deadline = (Get-Date).AddMinutes(17)
           while ((Get-Date) -lt $deadline) {
@@ -85,6 +88,7 @@ jobs:
           }
           Start-Sleep -Seconds 3
           $alive = -not $app.HasExited
+          Stop-Process -Id $busy.Id -ErrorAction SilentlyContinue
           if ($alive) { Stop-Process -Id $app.Id }
           Write-Host "--- app log ---"
           $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "(no log written)" }
@@ -98,6 +102,61 @@ jobs:
           if ($log -notmatch "ui: fetch [1-9]\d* hits") { throw "Fetch found nothing for notepad." }
           if ($log -notmatch "ui: memory [1-9]") { throw "Memory listed no apps." }
           if ($log -notmatch "ui: usb format worked") { throw "Formatting the virtual disk from the window didn't work." }
+          if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
+          if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
+          if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
+          foreach ($want in "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+            if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
+          }
+
+      # Opens Begone a second time, as it would after a restart, and checks that
+      # Fetch loads the list it saved instead of reading every drive again.
+      - name: Run the administrator helper for Windows' clean-up
+        shell: pwsh
+        timeout-minutes: 30
+        env:
+          BEGONE_HOME: ${{ runner.temp }}\begone-home
+          BEGONE_LOG: ${{ runner.temp }}\begone-helper.log
+        run: |
+          # The runner already has administrator rights, so the helper runs
+          # straight away. First what Begone clears itself (Windows' temp
+          # files, downloaded updates, error reports, crash dumps), then a
+          # small category through Windows' own cleaner, then the component
+          # store's size.
+          function Helper($args2, $out, $minutes) {
+            $p = Start-Process dist/begone-app.exe -ArgumentList ($args2 + @("--out", $out)) -PassThru -WindowStyle Hidden
+            if (-not $p.WaitForExit($minutes * 60000)) { Stop-Process -Id $p.Id; Write-Host "::warning::$($args2[0]) still running after $minutes minutes" }
+            if (Test-Path $out) { Get-Content $out -Raw } else { $null }
+          }
+          $r = Helper @("--windows-cleanup", "temp,winupdate,wer,dumps") (Join-Path $env:RUNNER_TEMP "wc1.json") 5
+          Write-Host "clean-up (Begone itself): $r"
+          if (-not $r) { throw "The clean-up helper wrote nothing." }
+          $r = Helper @("--windows-cleanup", "dlprog") (Join-Path $env:RUNNER_TEMP "wc2.json") 10
+          if ($r) { Write-Host "clean-up (Windows' cleaner): $r" } else { Write-Host "::warning::Windows' cleaner didn't finish" }
+          $r = Helper @("--component-store", "analyze") (Join-Path $env:RUNNER_TEMP "cs.json") 12
+          if ($r) { Write-Host "component store: $r" } else { Write-Host "::warning::component store check wrote nothing" }
+          Write-Host "--- helper log ---"
+          if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG | Select-String "cleanup:" }
+
+      - name: Open the app again and check Fetch remembers its list
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          BEGONE_HOME: ${{ runner.temp }}\begone-home
+          BEGONE_LOG: ${{ runner.temp }}\begone-app-2.log
+        run: |
+          Get-ChildItem "$env:BEGONE_HOME" -Recurse -Filter "fetch-*.idx" -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          $app = Start-Process dist/begone-app.exe -ArgumentList "--background" -PassThru
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 3
+            if ((Test-Path $env:BEGONE_LOG) -and ((Get-Content $env:BEGONE_LOG -Raw) -match "search: (loaded|.*listed)")) { break }
+          }
+          Start-Sleep -Seconds 5
+          if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "(no log written)" }
+          Write-Host $log
+          if ($log -notmatch "search: loaded") { throw "Fetch didn't load its saved list on the second start." }
 
       # Also prints each screenshot into the log as base64 JPEG lines, so it can be
       # read where artifact downloads aren't available.
@@ -109,7 +168,7 @@ jobs:
           $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
           $params = New-Object System.Drawing.Imaging.EncoderParameters 1
           $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 85L
-          foreach ($f in Get-ChildItem screenshots -Filter *.png -ErrorAction SilentlyContinue) {
+          foreach ($f in Get-ChildItem screenshots -Include *.png, *.bmp -Recurse -ErrorAction SilentlyContinue) {
             $img = [System.Drawing.Image]::FromFile($f.FullName)
             $ms = New-Object System.IO.MemoryStream
             $img.Save($ms, $codec, $params)

@@ -286,9 +286,98 @@ pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
     node
 }
 
+/// Most items listed when a folder's small items are opened.
+const MAX_CHILDREN: usize = 5000;
+
+/// Everything directly in `dir`, each with its full size, biggest first.
+/// Subfolders are sized but not opened further: each one is listed the same
+/// way when it's opened. Used for the small items a drive's overview sums up.
+pub fn children(dir: &Path, name: String, w: &Walk) -> Node {
+    let mut node = Node {
+        n: name,
+        ..Default::default()
+    };
+    let Some(entries) = list(dir) else {
+        node.x = true;
+        node.xc = 1;
+        return node;
+    };
+    let sizes_only = Walk {
+        floor: u64::MAX,
+        files: w.files,
+        bytes: w.bytes,
+        cancel: w.cancel,
+    };
+    let (dirs, files): (Vec<Ent>, Vec<Ent>) =
+        entries.into_iter().filter(|e| !e.link).partition(|e| e.dir);
+    let mut kids: Vec<Node> = dirs
+        .into_par_iter()
+        .map(|e| {
+            let mut k = walk(&dir.join(&e.name), e.name, MAX_DEPTH, &sizes_only);
+            // Its own contents are listed when it's opened.
+            k.l = 0;
+            k.lc = 0;
+            k.r = 0;
+            k.rc = 0;
+            k
+        })
+        .collect();
+    kids.extend(files.into_iter().map(|e| Node {
+        n: e.name,
+        s: e.size,
+        f: 1,
+        file: true,
+        ..Default::default()
+    }));
+    for k in &kids {
+        node.s += k.s;
+        node.f += k.f;
+        node.xc += k.xc;
+    }
+    kids.sort_by_key(|k| std::cmp::Reverse(k.s));
+    for extra in kids.drain(kids.len().min(MAX_CHILDREN)..) {
+        if extra.file {
+            node.l += extra.s;
+            node.lc += 1;
+        } else {
+            node.r += extra.s;
+            node.rc += 1;
+        }
+    }
+    node.k = kids;
+    node
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn small_items_can_be_listed_one_by_one() {
+        let base = std::env::temp_dir().join(format!("begone-children-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let d = base.as_path();
+        fs::create_dir_all(d.join("sub/deeper")).unwrap();
+        fs::write(d.join("a.bin"), vec![0u8; 10]).unwrap();
+        fs::write(d.join("b.bin"), vec![0u8; 30]).unwrap();
+        fs::write(d.join("sub/c.bin"), vec![0u8; 20]).unwrap();
+        fs::write(d.join("sub/deeper/d.bin"), vec![0u8; 5]).unwrap();
+        let (files, bytes, cancel) = (AtomicU64::new(0), AtomicU64::new(0), AtomicBool::new(false));
+        let w = Walk {
+            floor: 1 << 20,
+            files: &files,
+            bytes: &bytes,
+            cancel: &cancel,
+        };
+        let n = children(d, "x".into(), &w);
+        assert_eq!(n.s, 65);
+        assert_eq!(n.f, 4);
+        let names: Vec<&str> = n.k.iter().map(|k| k.n.as_str()).collect();
+        assert_eq!(names, ["b.bin", "sub", "a.bin"]);
+        let sub = &n.k[1];
+        assert_eq!((sub.s, sub.f, sub.file, sub.k.len()), (25, 2, false, 0));
+        let _ = fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn sizes_add_up_and_small_items_are_summed() {
