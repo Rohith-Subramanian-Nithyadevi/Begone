@@ -54,9 +54,16 @@ struct AppInfo {
 
 /// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
 fn cli_path() -> Option<PathBuf> {
+    // Never the app itself: Windows ignores case, so "Begone.exe" and
+    // "begone.exe" would be the same file.
+    let me = std::env::current_exe().ok();
+    let not_me = |p: &PathBuf| match (&me, p.canonicalize()) {
+        (Some(me), Ok(p)) => me.canonicalize().map_or(true, |me| me != p),
+        _ => true,
+    };
     if let Some(p) = std::env::var_os("BEGONE_CLI") {
         let p = PathBuf::from(p);
-        if p.is_file() {
+        if p.is_file() && not_me(&p) {
             return Some(p);
         }
     }
@@ -65,18 +72,16 @@ fn cli_path() -> Option<PathBuf> {
     } else {
         "begone"
     };
-    if let Ok(me) = std::env::current_exe() {
-        if let Some(dir) = me.parent() {
-            let candidate = dir.join(exe_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    if let Some(dir) = me.as_deref().and_then(|m| m.parent()) {
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() && not_me(&candidate) {
+            return Some(candidate);
         }
     }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|d| d.join(exe_name))
-            .find(|c| c.is_file())
+            .find(|c| c.is_file() && not_me(c))
     })
 }
 

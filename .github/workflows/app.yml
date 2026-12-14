@@ -37,7 +37,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/begone.exe dist/
-          Copy-Item app/src-tauri/target/release/begone-app.exe dist/Begone.exe
+          Copy-Item app/src-tauri/target/release/begone-app.exe dist/begone-app.exe
           Get-ChildItem dist | Format-Table Name, Length
 
       # Opens the real app on the runner, lets it scan the runner (read-only), and
@@ -53,7 +53,7 @@ jobs:
           BEGONE_AUTOSCAN: findings
         run: |
           New-Item -ItemType Directory -Force screenshots | Out-Null
-          $app = Start-Process dist/Begone.exe -PassThru
+          $app = Start-Process dist/begone-app.exe -PassThru
           $deadline = (Get-Date).AddMinutes(6)
           while ((Get-Date) -lt $deadline) {
             Start-Sleep -Seconds 5
