@@ -435,7 +435,7 @@
 
   function renderRail() {
     const s = state.last && state.last.space;
-    $("nav-space").textContent = s ? bytes(s.tree.s) : "";
+    $("nav-space").textContent = !s ? "" : s.isDriveRoot && s.driveTotal ? bytes(s.driveTotal - s.driveFree) : bytes(s.tree.s);
     const c = cleanableBytes(scopedFindings());
     $("nav-cleanup").textContent = state.last && state.last.report ? bytes(c) : "";
     $("nav-holding").textContent = state.held.items.length ? count(state.held.items.length) : "";
@@ -645,7 +645,9 @@
         ? `${bytes(s.totals.hidden)} is space Windows keeps for itself, like the file system’s own records and reserved storage.`
         : `${bytes(s.totals.hidden)} is in folders that open only for administrators, like restore points, plus the file system’s own records. Restart as administrator to look inside more of them.`);
     }
-    if (s.overcount > 0) notes.push(`Some files are counted twice, because Windows keeps one copy under two names (mostly in the Windows folder).`);
+    if (s.overcount > 0) {
+      notes.push(`The folders add up to ${bytes(s.overcount)} more than Windows says is used. Compressed files, and files Windows keeps under two names (mostly in the Windows folder), are counted at full size each time.`);
+    }
     if (s.cancelled) notes.push("You stopped this scan early, so the totals are only what was counted by then.");
     $("usage-note").textContent = notes.join(" ");
     $("usage-note").hidden = !notes.length;
@@ -1203,6 +1205,8 @@
       await wait(1200);
       logEvent(`snap ${name}`);
       await call("capture", { name }).catch((e) => logEvent(`snap ${name} failed: ${e}`));
+      // The picture is taken a moment after the call returns: don't change the screen before then.
+      await wait(1500);
     };
     if (target) {
       const isRoot = /^[a-z]:\\?$/i.test(target);

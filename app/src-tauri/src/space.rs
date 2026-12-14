@@ -11,6 +11,7 @@
 
 use rayon::prelude::*;
 use serde::Serialize;
+#[cfg(any(not(windows), test))]
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -77,19 +78,120 @@ impl Walk<'_> {
     }
 }
 
-/// Bytes a file takes on this PC.
-fn local_len(md: &fs::Metadata) -> u64 {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const OFFLINE: u32 = 0x1000;
-        const RECALL_ON_OPEN: u32 = 0x4_0000;
-        const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
-        if md.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 {
-            return 0;
+/// One entry of a folder listing.
+struct Ent {
+    name: String,
+    dir: bool,
+    /// A symbolic link or junction: skipped, so nothing is counted twice.
+    link: bool,
+    /// Bytes it takes on this PC (cloud-only files count as zero).
+    size: u64,
+}
+
+/// List a folder without opening any file in it. On Windows this reads sizes
+/// straight from the directory listing (FindFirstFileExW), which is many times
+/// faster than asking each file for its metadata, and doesn't wake up antivirus
+/// file scanning. `None` means the folder couldn't be opened.
+#[cfg(windows)]
+fn list(dir: &Path) -> Option<Vec<Ent>> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::core::PCWSTR;
+    use windows::Win32::Storage::FileSystem::{
+        FindClose, FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW,
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FIND_FIRST_EX_LARGE_FETCH,
+        WIN32_FIND_DATAW,
+    };
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    const TAG_MOUNT_POINT: u32 = 0xA000_0003;
+    const TAG_SYMLINK: u32 = 0xA000_000C;
+
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().collect();
+    let mut pattern: Vec<u16> = Vec::with_capacity(wide.len() + 8);
+    // `\\?\` lifts the 260-character limit for paths that start with a drive letter.
+    let drive_path = wide.len() >= 2 && wide[1] == u16::from(b':');
+    if drive_path {
+        pattern.extend("\\\\?\\".encode_utf16());
+    }
+    pattern.extend(&wide);
+    if pattern.last() != Some(&u16::from(b'\\')) {
+        pattern.push(u16::from(b'\\'));
+    }
+    pattern.extend([u16::from(b'*'), 0]);
+
+    let mut data = WIN32_FIND_DATAW::default();
+    // SAFETY: `pattern` is NUL-terminated and `data` outlives the call.
+    let handle = unsafe {
+        FindFirstFileExW(
+            PCWSTR(pattern.as_ptr()),
+            FindExInfoBasic,
+            (&mut data as *mut WIN32_FIND_DATAW).cast(),
+            FindExSearchNameMatch,
+            None,
+            FIND_FIRST_EX_LARGE_FETCH,
+        )
+    }
+    .ok()?;
+    let mut out = Vec::new();
+    loop {
+        let len = data
+            .cFileName
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(data.cFileName.len());
+        let name = &data.cFileName[..len];
+        let dots = name == [46] || name == [46, 46];
+        if !dots {
+            let attrs = data.dwFileAttributes;
+            let reparse = attrs & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0;
+            // For a reparse point, dwReserved0 holds its tag. OneDrive and other
+            // cloud files are reparse points too, but they are real files.
+            let link = reparse && matches!(data.dwReserved0, TAG_MOUNT_POINT | TAG_SYMLINK);
+            let cloud_only = attrs & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0;
+            out.push(Ent {
+                name: String::from_utf16_lossy(name),
+                dir: attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
+                link,
+                size: if cloud_only {
+                    0
+                } else {
+                    (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow)
+                },
+            });
+        }
+        // SAFETY: `handle` is open and `data` is valid for writes.
+        if unsafe { FindNextFileW(handle, &mut data) }.is_err() {
+            break;
         }
     }
-    md.len()
+    // SAFETY: `handle` came from FindFirstFileExW and is closed once.
+    let _ = unsafe { FindClose(handle) };
+    Some(out)
+}
+
+#[cfg(not(windows))]
+fn list(dir: &Path) -> Option<Vec<Ent>> {
+    let entries = fs::read_dir(dir).ok()?;
+    Some(
+        entries
+            .flatten()
+            .filter_map(|e| {
+                let ft = e.file_type().ok()?;
+                let size = if ft.is_file() {
+                    e.metadata().ok()?.len()
+                } else {
+                    0
+                };
+                Some(Ent {
+                    name: e.file_name().to_string_lossy().into_owned(),
+                    dir: ft.is_dir(),
+                    link: ft.is_symlink(),
+                    size,
+                })
+            })
+            .collect(),
+    )
 }
 
 pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
@@ -100,40 +202,34 @@ pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
     if w.cancel.load(Ordering::Relaxed) {
         return node;
     }
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => {
-            node.x = true;
-            node.xc = 1;
-            return node;
-        }
+    let Some(entries) = list(dir) else {
+        node.x = true;
+        node.xc = 1;
+        return node;
     };
     let mut subdirs = Vec::new();
     let mut big_files = Vec::new();
     let (mut files, mut bytes) = (0u64, 0u64);
-    for entry in entries.flatten() {
-        let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_symlink() {
+    for e in entries {
+        if e.link {
             continue;
         }
-        if ft.is_dir() {
-            subdirs.push(entry);
+        if e.dir {
+            subdirs.push(e.name);
             continue;
         }
-        let Ok(md) = entry.metadata() else { continue };
-        let size = local_len(&md);
         files += 1;
-        bytes += size;
-        if size >= w.floor && depth < MAX_DEPTH {
+        bytes += e.size;
+        if e.size >= w.floor && depth < MAX_DEPTH {
             big_files.push(Node {
-                n: entry.file_name().to_string_lossy().into_owned(),
-                s: size,
+                n: e.name,
+                s: e.size,
                 f: 1,
                 file: true,
                 ..Default::default()
             });
         } else {
-            node.l += size;
+            node.l += e.size;
             node.lc += 1;
         }
     }
@@ -143,15 +239,8 @@ pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
     node.f = files;
 
     let kids: Vec<Node> = subdirs
-        .par_iter()
-        .map(|e| {
-            walk(
-                &e.path(),
-                e.file_name().to_string_lossy().into_owned(),
-                depth + 1,
-                w,
-            )
-        })
+        .into_par_iter()
+        .map(|name| walk(&dir.join(&name), name, depth + 1, w))
         .collect();
     for k in &kids {
         node.s += k.s;
