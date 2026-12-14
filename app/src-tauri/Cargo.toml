@@ -1,6 +1,6 @@
 [package]
 name = "begone-app"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Begone desktop app: see where your space goes, read the reasons, clean up through an undo-able holding area"
