@@ -308,7 +308,9 @@ pub fn toggle(app: &AppHandle, by: &str) {
 
 /// Put the bar back: on the desktop, on top, or out of sight.
 pub fn dismiss(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("bar") else { return };
+    let Some(w) = app.get_webview_window("bar") else {
+        return;
+    };
     SUMMONED.store(false, Ordering::SeqCst);
     let p = prefs();
     let _ = app.emit_to("bar", "bar-rest", ());
@@ -347,7 +349,9 @@ pub fn on_moved(app: &AppHandle) {
     if EXPANDED.load(Ordering::SeqCst) || SUMMONED.load(Ordering::SeqCst) {
         return;
     }
-    let Some(w) = app.get_webview_window("bar") else { return };
+    let Some(w) = app.get_webview_window("bar") else {
+        return;
+    };
     let Ok(pos) = w.outer_position() else { return };
     let s = w.scale_factor().unwrap_or(1.0);
     let (x, y) = (pos.x as f64 / s, pos.y as f64 / s);
@@ -407,9 +411,15 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> Result<(), Str
     if let Err(e) = result {
         let text = e.to_string();
         let message = if text.to_lowercase().contains("already") {
-            format!("Another app already uses {}. Pick another shortcut.", pretty(s))
+            format!(
+                "Another app already uses {}. Pick another shortcut.",
+                pretty(s)
+            )
         } else {
-            format!("Windows didn't accept {} as a shortcut ({text}).", pretty(s))
+            format!(
+                "Windows didn't accept {} as a shortcut ({text}).",
+                pretty(s)
+            )
         };
         crate::log_line(&format!("bar: shortcut {s} failed: {text}"));
         *SHORTCUT_ERROR.lock().unwrap() = Some(message.clone());
@@ -425,7 +435,8 @@ fn pretty(s: &str) -> String {
 // ------------------------------------------------------------------ sign-in
 
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const APPROVED_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+const APPROVED_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 const RUN_VALUE: &str = "Begone";
 
 /// Begone opens in the background when you sign in.
@@ -434,7 +445,9 @@ pub fn start_with_windows() -> bool {
     {
         use winreg::enums::HKEY_CURRENT_USER;
         use winreg::RegKey;
-        let Ok(exe) = std::env::current_exe() else { return false };
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
         let run: Option<String> = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(RUN_KEY)
             .and_then(|k| k.get_value(RUN_VALUE))
@@ -594,7 +607,11 @@ pub mod keys {
                     ki: KEYBDINPUT {
                         wVk: vk,
                         wScan: 0,
-                        dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                        dwFlags: if up {
+                            KEYEVENTF_KEYUP
+                        } else {
+                            KEYBD_EVENT_FLAGS(0)
+                        },
                         time: 0,
                         dwExtraInfo: OURS,
                     },
@@ -617,7 +634,9 @@ pub mod keys {
                         unsafe { SendInput(&dummy, std::mem::size_of::<INPUT>() as i32) };
                         if let Some(app) = APP.get() {
                             let handle = app.clone();
-                            let _ = app.run_on_main_thread(move || super::super::toggle(&handle, "Copilot key"));
+                            let _ = app.run_on_main_thread(move || {
+                                super::super::toggle(&handle, "Copilot key")
+                            });
                         }
                         return LRESULT(1);
                     }
@@ -636,7 +655,8 @@ pub mod keys {
         #[cfg(windows)]
         std::thread::spawn(|| {
             use windows::Win32::UI::Input::KeyboardAndMouse::{
-                SendInput, INPUT, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT, VK_LWIN, VK_MENU, VK_SPACE,
+                SendInput, INPUT, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT, VK_LWIN, VK_MENU,
+                VK_SPACE,
             };
             let send = |keys: &[(VIRTUAL_KEY, bool)]| {
                 let list: Vec<INPUT> = keys
@@ -650,11 +670,21 @@ pub mod keys {
                     .collect();
                 // SAFETY: plain call with a local array.
                 let sent = unsafe { SendInput(&list, std::mem::size_of::<INPUT>() as i32) };
-                crate::log_line(&format!("bar test: sent {sent} of {} key events", list.len()));
+                crate::log_line(&format!(
+                    "bar test: sent {sent} of {} key events",
+                    list.len()
+                ));
             };
             std::thread::sleep(std::time::Duration::from_millis(800));
             crate::log_line("bar test: pressing Ctrl+Alt+Space");
-            send(&[(VK_CONTROL, false), (VK_MENU, false), (VK_SPACE, false), (VK_SPACE, true), (VK_MENU, true), (VK_CONTROL, true)]);
+            send(&[
+                (VK_CONTROL, false),
+                (VK_MENU, false),
+                (VK_SPACE, false),
+                (VK_SPACE, true),
+                (VK_MENU, true),
+                (VK_CONTROL, true),
+            ]);
             std::thread::sleep(std::time::Duration::from_millis(2500));
             if let Some(app) = APP.get() {
                 let handle = app.clone();
@@ -662,7 +692,14 @@ pub mod keys {
             }
             std::thread::sleep(std::time::Duration::from_millis(1200));
             crate::log_line("bar test: pressing the Copilot key (Win+Shift+F23)");
-            send(&[(VK_LWIN, false), (VK_LSHIFT, false), (VK_F23, false), (VK_F23, true), (VK_LSHIFT, true), (VK_LWIN, true)]);
+            send(&[
+                (VK_LWIN, false),
+                (VK_LSHIFT, false),
+                (VK_F23, false),
+                (VK_F23, true),
+                (VK_LSHIFT, true),
+                (VK_LWIN, true),
+            ]);
         });
     }
 }
@@ -672,9 +709,15 @@ pub mod keys {
 /// CI: save what the screen shows around the bar as a BMP, so the picture
 /// includes the desktop behind it (the window's own capture can't).
 pub fn screen_picture(app: &AppHandle, name: &str) {
-    let Some(dir) = std::env::var_os("BEGONE_CAPTURE_DIR") else { return };
-    let Some(w) = app.get_webview_window("bar") else { return };
-    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else { return };
+    let Some(dir) = std::env::var_os("BEGONE_CAPTURE_DIR") else {
+        return;
+    };
+    let Some(w) = app.get_webview_window("bar") else {
+        return;
+    };
+    let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+        return;
+    };
     let path = PathBuf::from(dir).join(format!("{name}.bmp"));
     let margin = (120.0 * w.scale_factor().unwrap_or(1.0)) as i32;
     let rect = (
