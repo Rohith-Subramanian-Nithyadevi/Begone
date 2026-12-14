@@ -10,6 +10,14 @@ pub enum AppSource {
     Registry,
     /// A Steam library manifest.
     Steam,
+    /// Epic Games Launcher manifests.
+    Epic,
+    /// GOG Galaxy / GOG installer registry keys.
+    Gog,
+    /// Ubisoft Connect registry keys.
+    Ubisoft,
+    /// Microsoft Store (packaged) apps.
+    Store,
     /// Anything else (fixtures, future collectors).
     Other,
 }
@@ -34,6 +42,9 @@ pub struct InstalledApp {
     /// Bytes, when the installer recorded it.
     #[serde(default)]
     pub estimated_size: Option<u64>,
+    /// Microsoft Store package family (`name_publisherid`, lower case).
+    #[serde(default)]
+    pub package_family: Option<String>,
 }
 
 /// What a usage record points at.
@@ -47,6 +58,11 @@ pub enum UsageKey {
     NameHint(String),
     /// A Steam app id.
     SteamAppId(u32),
+    /// A path without its drive, lower case (`\program files\app\app.exe`).
+    /// Prefetch and BAM record paths by volume, not by drive letter.
+    VolumePath(String),
+    /// A Microsoft Store package family, lower case.
+    PackageFamily(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +70,8 @@ pub enum UsageSource {
     UserAssist,
     Prefetch,
     Steam,
+    /// The Background Activity Moderator's per-program last-run times.
+    Bam,
     Other,
 }
 
@@ -63,6 +81,7 @@ impl UsageSource {
             UsageSource::UserAssist => "Windows launch history",
             UsageSource::Prefetch => "Windows Prefetch",
             UsageSource::Steam => "Steam's last-played record",
+            UsageSource::Bam => "Windows activity records",
             UsageSource::Other => "usage records",
         }
     }
@@ -90,6 +109,8 @@ pub enum RootKind {
     MyGames,
     SavedGames,
     Temp,
+    /// `%LOCALAPPDATA%\Packages`: one folder per Microsoft Store package.
+    StorePackages,
 }
 
 impl RootKind {
@@ -108,6 +129,23 @@ pub struct ScanRoot {
     pub path: PathBuf,
 }
 
+/// What one program touched, from its Prefetch file. This is direct evidence
+/// of which program uses which data folder, independent of folder names.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgramActivity {
+    /// Volume-relative, lower-case path of the program, when Prefetch listed it.
+    #[serde(default)]
+    pub exe_path: Option<String>,
+    /// Program file name, lower case.
+    pub exe_name: String,
+    /// Unix seconds.
+    pub last_run: i64,
+    #[serde(default)]
+    pub run_count: Option<u32>,
+    /// Volume-relative, lower-case directories it read or wrote.
+    pub dirs: Vec<String>,
+}
+
 /// Everything the analyzer needs, gathered by a collector.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SystemSnapshot {
@@ -121,4 +159,11 @@ pub struct SystemSnapshot {
     /// Collector notes, e.g. "Prefetch needs administrator rights".
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Program-to-folder evidence from Prefetch.
+    #[serde(default)]
+    pub activity: Vec<ProgramActivity>,
+    /// True when the list of installed Store packages was read. Without it,
+    /// an unknown package folder proves nothing.
+    #[serde(default)]
+    pub store_inventory: bool,
 }

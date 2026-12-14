@@ -1,19 +1,25 @@
-//! Windows collectors: installed apps, launch history, Steam, scan roots.
-//! Everything here only reads.
+//! Windows collectors: installed apps (Windows' list, Steam, Epic, GOG,
+//! Ubisoft, Microsoft Store), launch history (UserAssist, Prefetch, BAM,
+//! Steam) and scan roots. Everything here only reads.
 
 use begone_core::format::parse_yyyymmdd;
 use begone_core::model::*;
 use begone_core::paths::{key_is_within, path_key};
-use begone_core::{steam, userassist};
+use begone_core::{bam, inventory, launchers, prefetch, steam, userassist};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ};
+use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, KEY_READ};
 use winreg::RegKey;
 
 const UNINSTALL: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 const UNINSTALL_WOW: &str = r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 const USERASSIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\UserAssist";
+const STORE_REPOSITORY: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+const BAM_KEYS: &[&str] = &[
+    r"SYSTEM\CurrentControlSet\Services\bam\State\UserSettings",
+    r"SYSTEM\CurrentControlSet\Services\bam\UserSettings",
+];
 
 fn env_path(var: &str) -> Option<PathBuf> {
     std::env::var_os(var)
@@ -26,6 +32,13 @@ pub fn collect() -> SystemSnapshot {
     let mut apps = registry_apps();
     let (steam_apps, steam_usage) = steam_data(&mut notes);
     apps.extend(steam_apps);
+    apps.extend(epic_apps());
+    apps.extend(gog_apps());
+    apps.extend(ubisoft_apps());
+    let (store, store_inventory) = store_apps();
+    apps.extend(store);
+    // A game is often in both its launcher and Windows' list.
+    let mut apps = inventory::merge(apps);
     for app in &mut apps {
         if app.executables.is_empty() {
             if let Some(loc) = app.install_location.clone() {
@@ -34,7 +47,9 @@ pub fn collect() -> SystemSnapshot {
         }
     }
     let mut usage = userassist_usage();
-    usage.extend(prefetch_usage(&mut notes));
+    let (pf_usage, activity) = prefetch_data(&mut notes);
+    usage.extend(pf_usage);
+    usage.extend(bam_usage(&mut notes));
     usage.extend(steam_usage);
     SystemSnapshot {
         apps,
@@ -42,6 +57,8 @@ pub fn collect() -> SystemSnapshot {
         roots: default_roots(),
         quarantined_originals: Vec::new(),
         notes,
+        activity,
+        store_inventory,
     }
 }
 
@@ -148,6 +165,7 @@ fn registry_apps() -> Vec<InstalledApp> {
                     .get_value::<u32, _>("EstimatedSize")
                     .ok()
                     .map(|kb| u64::from(kb) * 1024),
+                package_family: None,
             });
         }
     }
@@ -206,33 +224,269 @@ fn userassist_usage() -> Vec<UsageRecord> {
     out
 }
 
-fn prefetch_usage(notes: &mut Vec<String>) -> Vec<UsageRecord> {
-    let dir = env_path("SystemRoot")
+pub fn prefetch_dir() -> PathBuf {
+    env_path("SystemRoot")
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
-        .join("Prefetch");
-    let rd = match fs::read_dir(&dir) {
-        Ok(rd) => rd,
+        .join("Prefetch")
+}
+
+/// Every `.pf` file in `dir`, parsed. Files that do not parse are returned
+/// with their error so the caller can fall back to the file's date.
+pub fn read_prefetch(
+    dir: &Path,
+) -> std::io::Result<Vec<(fs::DirEntry, Result<prefetch::Prefetch, prefetch::Error>)>> {
+    Ok(fs::read_dir(dir)?
+        .flatten()
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .ends_with(".pf")
+        })
+        .map(|e| {
+            let parsed = fs::read(e.path())
+                .map_err(|_| prefetch::Error::Truncated)
+                .and_then(|b| prefetch::parse(&b));
+            (e, parsed)
+        })
+        .collect())
+}
+
+fn prefetch_data(notes: &mut Vec<String>) -> (Vec<UsageRecord>, Vec<ProgramActivity>) {
+    let files = match read_prefetch(&prefetch_dir()) {
+        Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             notes.push(
                 "Run Begone as administrator to include Windows Prefetch launch history.".into(),
             );
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
-        Err(_) => return Vec::new(),
+        Err(_) => return (Vec::new(), Vec::new()),
+    };
+    let mut usage = Vec::new();
+    let mut activity = Vec::new();
+    let mut failed = 0usize;
+    for (e, parsed) in files {
+        match parsed {
+            Ok(p) => {
+                usage.extend(p.usage());
+                activity.extend(p.activity());
+            }
+            Err(_) => {
+                failed += 1;
+                // The file's own date is still the last time it was updated.
+                let name = e.file_name().to_string_lossy().to_lowercase();
+                let exe = name
+                    .strip_suffix(".pf")
+                    .and_then(|n| n.rsplit_once('-'))
+                    .map(|(n, _)| n.to_string());
+                let mtime = e
+                    .metadata()
+                    .ok()
+                    .and_then(|m| begone_core::walk::unix_mtime(&m));
+                if let (Some(exe), Some(t)) = (exe, mtime) {
+                    usage.push(UsageRecord {
+                        key: UsageKey::ExeName(exe),
+                        last_run: t,
+                        run_count: None,
+                        source: UsageSource::Prefetch,
+                    });
+                }
+            }
+        }
+    }
+    if failed > 0 {
+        notes.push(format!(
+            "{} could not be read in full; Begone used their dates only.",
+            begone_core::format::plural(failed as i64, "Prefetch file")
+        ));
+    }
+    (usage, activity)
+}
+
+/// SID of the signed-in user: the `HKEY_USERS` entry whose volatile
+/// environment points at this profile.
+fn current_user_sid() -> Option<String> {
+    let profile = env_path("USERPROFILE").map(|p| path_key(&p))?;
+    let users = RegKey::predef(HKEY_USERS);
+    users.enum_keys().flatten().find(|sid| {
+        sid.starts_with("S-1-5-21-")
+            && !sid.ends_with("_Classes")
+            && users
+                .open_subkey_with_flags(format!(r"{sid}\Volatile Environment"), KEY_READ)
+                .and_then(|k| k.get_value::<String, _>("USERPROFILE"))
+                .is_ok_and(|p| path_key(Path::new(&p)) == profile)
+    })
+}
+
+fn bam_usage(notes: &mut Vec<String>) -> Vec<UsageRecord> {
+    let Some(sid) = current_user_sid() else {
+        return Vec::new();
+    };
+    let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+    for base in BAM_KEYS {
+        match hklm.open_subkey_with_flags(format!(r"{base}\{sid}"), KEY_READ) {
+            Ok(k) => {
+                return k
+                    .enum_values()
+                    .flatten()
+                    .filter_map(|(name, v)| bam::parse_value(&name, &v.bytes))
+                    .collect();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+                notes.push(
+                    "Run Begone as administrator to include Windows activity records.".into(),
+                );
+                return Vec::new();
+            }
+            Err(_) => continue,
+        }
+    }
+    Vec::new()
+}
+
+/// Installed Microsoft Store packages for this user. The flag says whether
+/// the list could be read at all.
+fn store_apps() -> (Vec<InstalledApp>, bool) {
+    let Ok(repo) =
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(STORE_REPOSITORY, KEY_READ)
+    else {
+        return (Vec::new(), false);
+    };
+    let mut seen = HashSet::new();
+    let mut apps = Vec::new();
+    for full in repo.enum_keys().flatten() {
+        let Some(family) = launchers::package_family(&full) else {
+            continue;
+        };
+        let pkg_name = full.split('_').next().unwrap_or(&full).to_string();
+        // Windows' own packages are never reported, so they need no entry.
+        if begone_core::protect::is_protected(&pkg_name) || !seen.insert(family.clone()) {
+            continue;
+        }
+        let k = repo.open_subkey_with_flags(&full, KEY_READ).ok();
+        let display = k
+            .as_ref()
+            .and_then(|k| k.get_value::<String, _>("DisplayName").ok());
+        let root = k
+            .as_ref()
+            .and_then(|k| k.get_value::<String, _>("PackageRootFolder").ok())
+            .map(PathBuf::from);
+        apps.push(InstalledApp {
+            id: format!("store:{family}"),
+            name: launchers::package_display_name(display.as_deref(), &pkg_name),
+            publisher: None,
+            install_location: root,
+            executables: Vec::new(),
+            source: AppSource::Store,
+            install_date: None,
+            estimated_size: None,
+            package_family: Some(family),
+        });
+    }
+    (apps, true)
+}
+
+fn epic_apps() -> Vec<InstalledApp> {
+    let dir = env_path("ProgramData")
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
+        .join(r"Epic\EpicGamesLauncher\Data\Manifests");
+    let Ok(rd) = fs::read_dir(dir) else {
+        return Vec::new();
     };
     rd.flatten()
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_lowercase();
-            let exe = name.strip_suffix(".pf")?.rsplit_once('-')?.0.to_string();
-            let mtime = begone_core::walk::unix_mtime(&e.metadata().ok()?)?;
-            Some(UsageRecord {
-                key: UsageKey::ExeName(exe),
-                last_run: mtime,
-                run_count: None,
-                source: UsageSource::Prefetch,
+        .filter(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .to_lowercase()
+                .ends_with(".item")
+        })
+        .filter_map(|e| launchers::epic_item(&fs::read_to_string(e.path()).ok()?))
+        .map(|g| InstalledApp {
+            id: format!("epic:{}", g.app_name),
+            name: g.display_name,
+            publisher: None,
+            executables: g
+                .launch_executable
+                .as_deref()
+                .map(|x| {
+                    x.replace('/', "\\")
+                        .rsplit('\\')
+                        .next()
+                        .unwrap_or("")
+                        .to_lowercase()
+                })
+                .filter(|x| x.ends_with(".exe"))
+                .into_iter()
+                .collect(),
+            install_location: Some(PathBuf::from(g.install_location)),
+            source: AppSource::Epic,
+            install_date: None,
+            estimated_size: g.install_size,
+            package_family: None,
+        })
+        .collect()
+}
+
+/// Games listed under a launcher's registry key, one subkey per game.
+fn launcher_registry_apps(
+    path: &str,
+    source: AppSource,
+    prefix: &str,
+    name_value: Option<&str>,
+    dir_value: &str,
+) -> Vec<InstalledApp> {
+    let Ok(root) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey_with_flags(path, KEY_READ) else {
+        return Vec::new();
+    };
+    root.enum_keys()
+        .flatten()
+        .filter_map(|id| {
+            let k = root.open_subkey_with_flags(&id, KEY_READ).ok()?;
+            let dir = PathBuf::from(clean(&k.get_value::<String, _>(dir_value).ok()?));
+            if !plausible_install_dir(&dir) {
+                return None;
+            }
+            let name = name_value
+                .and_then(|v| k.get_value::<String, _>(v).ok())
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| {
+                    begone_core::paths::win_file_name(&dir.to_string_lossy()).to_string()
+                });
+            Some(InstalledApp {
+                id: format!("{prefix}:{id}"),
+                name,
+                publisher: None,
+                install_location: Some(dir),
+                executables: Vec::new(),
+                source,
+                install_date: None,
+                estimated_size: None,
+                package_family: None,
             })
         })
         .collect()
+}
+
+fn gog_apps() -> Vec<InstalledApp> {
+    launcher_registry_apps(
+        r"SOFTWARE\WOW6432Node\GOG.com\Games",
+        AppSource::Gog,
+        "gog",
+        Some("gameName"),
+        "path",
+    )
+}
+
+fn ubisoft_apps() -> Vec<InstalledApp> {
+    launcher_registry_apps(
+        r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs",
+        AppSource::Ubisoft,
+        "ubisoft",
+        None,
+        "InstallDir",
+    )
 }
 
 fn steam_data(notes: &mut Vec<String>) -> (Vec<InstalledApp>, Vec<UsageRecord>) {
@@ -279,6 +533,7 @@ fn steam_data(notes: &mut Vec<String>) -> (Vec<InstalledApp>, Vec<UsageRecord>) 
                 source: AppSource::Steam,
                 install_date: None,
                 estimated_size: m.size_on_disk.filter(|s| *s > 0),
+                package_family: None,
             });
         }
     }
@@ -344,6 +599,10 @@ pub fn default_roots() -> Vec<ScanRoot> {
         profile.as_ref().map(|p| p.join("Saved Games")),
     );
     add(RootKind::Temp, env_path("TEMP"));
+    add(
+        RootKind::StorePackages,
+        local.as_ref().map(|l| l.join("Packages")),
+    );
     let mut seen = HashSet::new();
     roots.retain(|r| seen.insert(path_key(&r.path)));
     roots
