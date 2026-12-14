@@ -18,6 +18,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bar;
 mod memory;
 mod privacy;
 mod search;
@@ -34,7 +35,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::Emitter;
+use tauri::{Emitter, Manager};
 
 /// Scan settings the window can change. Same meaning as the `begone scan` flags.
 #[derive(Debug, Deserialize)]
@@ -817,6 +818,9 @@ async fn update_check() -> Result<update::Info, String> {
 /// swap the files and open Begone again.
 #[tauri::command]
 async fn update_install(app: tauri::AppHandle, version: String) -> Result<(), String> {
+    if system::packaged() {
+        return Err("This copy of Begone was installed as a package, so it updates with a new package, not from here.".into());
+    }
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let to = update::app_folder()?;
@@ -883,7 +887,7 @@ fn storage_info(app: tauri::AppHandle) -> Vec<StoredItem> {
         },
         StoredItem {
             id: "search",
-            bytes: search::memory_bytes(),
+            bytes: search::memory_bytes() + search::saved_bytes(),
         },
         StoredItem {
             id: "webview",
@@ -926,11 +930,200 @@ fn storage_clear(window: tauri::WebviewWindow, what: String) -> Result<(), Strin
     }
 }
 
+// ---------------------------------------------------------------- Fetch bar
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BarSettings {
+    #[serde(flatten)]
+    prefs: bar::Prefs,
+    start_with_windows: bool,
+}
+
+#[tauri::command]
+fn bar_info() -> bar::Info {
+    bar::info()
+}
+
+#[tauri::command]
+fn bar_set(app: tauri::AppHandle, settings: BarSettings) -> Result<bar::Info, String> {
+    let result = bar::set(&app, settings.prefs, settings.start_with_windows);
+    if result.is_ok() && bar::keeps_running() {
+        start_index_for_bar();
+    }
+    result
+}
+
+#[tauri::command]
+fn bar_welcomed() {
+    bar::mark_welcomed();
+}
+
+#[tauri::command]
+fn bar_show(app: tauri::AppHandle) {
+    start_index_for_bar();
+    bar::summon(&app, "Begone's window");
+}
+
+#[tauri::command]
+fn bar_dismiss(app: tauri::AppHandle) {
+    bar::dismiss(&app);
+}
+
+/// The bar's page asks for room for its results. Returns true when they
+/// open above the bar.
+#[tauri::command]
+fn bar_fit(app: tauri::AppHandle, height: f64) -> bool {
+    app.get_webview_window("bar")
+        .map(|w| bar::fit(&w, height))
+        .unwrap_or(false)
+}
+
+/// From the bar's menu: open Begone's window, on a screen if named.
+#[tauri::command]
+fn bar_open_main(app: tauri::AppHandle, view: Option<String>) {
+    bar::dismiss(&app);
+    show_main(&app);
+    if let Some(v) = view {
+        let _ = app.emit_to("main", "go-view", v);
+    }
+}
+
+#[tauri::command]
+fn quit(app: tauri::AppHandle) {
+    log_line("quit from the bar or tray");
+    app.exit(0);
+}
+
+#[tauri::command]
+fn open_keyboard_settings() -> Result<(), String> {
+    system::open_settings_page("ms-settings:devices")
+}
+
+/// CI only: press the shortcut and the Copilot key, as a keyboard would.
+#[tauri::command]
+fn bar_selftest() {
+    if std::env::var_os("BEGONE_AUTOSCAN").is_some() {
+        bar::keys::self_test();
+    }
+}
+
+/// CI only: a picture of the screen around the bar.
+#[tauri::command]
+fn bar_screen(app: tauri::AppHandle, name: String) {
+    if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        bar::screen_picture(&app, &name);
+    }
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// The bar needs Fetch's index even when Begone has no administrator
+/// rights; without them it lists folders, which takes longer.
+fn start_index_for_bar() {
+    search::start(search_roots(), false, start_menu_apps);
+}
+
+fn tray(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let open = MenuItem::with_id(app, "open", "Open Begone", true, None::<&str>)?;
+    let fetch = MenuItem::with_id(app, "fetch", "Fetch bar", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit Begone", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &fetch, &sep, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("begone")
+        .tooltip("Begone")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "open" => show_main(app),
+            "fetch" => {
+                start_index_for_bar();
+                bar::summon(app, "tray");
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
 fn main() {
     log_line("app started");
+    let args: Vec<String> = std::env::args().collect();
+    // After "Restart as administrator", wait for the old copy to close, since
+    // only one Begone runs at a time.
+    if let Some(pid) = args
+        .iter()
+        .position(|a| a == "--wait-for")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|p| p.parse().ok())
+    {
+        system::wait_for_exit(pid, 15);
+    }
+    let open_bar = args.iter().any(|a| a == "--bar");
+    let background = args.iter().any(|a| a == "--background");
     tauri::Builder::default()
+        // A second launch reaches the copy that's already running: --bar
+        // opens the bar there, anything else shows Begone's window.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            if argv.iter().any(|a| a == "--bar") {
+                start_index_for_bar();
+                bar::summon(app, "launch");
+            } else if !argv.iter().any(|a| a == "--background") {
+                show_main(app);
+            }
+        }))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
+            system::accept_messages_from_lower_rights();
+            if let Ok(dir) = app_dir() {
+                search::keep_in(dir);
+            }
+            if let Err(e) = tray(app) {
+                log_line(&format!("tray icon failed: {e}"));
+            }
+            let handle = app.handle().clone();
+            bar::start(&handle);
+            if !open_bar && !background {
+                show_main(&handle);
+            }
+            if open_bar || background || bar::keeps_running() {
+                start_index_for_bar();
+            }
+            if open_bar {
+                bar::summon(&handle, "launch");
+            }
+            // Without administrator rights the index can't follow changes,
+            // so a bar that stays running lists folders again now and then.
+            std::thread::spawn(|| loop {
+                std::thread::sleep(Duration::from_secs(20 * 60));
+                let s = search::status();
+                if bar::keeps_running() && s.state == "ready" && !s.live {
+                    search::start(search_roots(), true, start_menu_apps);
+                }
+            });
             // With administrator rights the file table can be read in seconds,
             // so Fetch is ready before it's opened. Without them, it starts
             // listing folders when Fetch is first opened.
@@ -947,6 +1140,20 @@ fn main() {
             #[cfg(not(windows))]
             let _ = app;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            use tauri::WindowEvent;
+            match (window.label(), event) {
+                ("main", WindowEvent::CloseRequested { api, .. }) if bar::keeps_running() => {
+                    // Keep running for the bar and the keys; the tray icon
+                    // and the bar's menu can quit.
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                ("bar", WindowEvent::Focused(false)) => bar::on_blur(window.app_handle()),
+                ("bar", WindowEvent::Moved(_)) => bar::on_moved(window.app_handle()),
+                _ => {}
+            }
         })
         .on_page_load(|_, payload| {
             log_line(&format!("page {:?}: {}", payload.event(), payload.url()));
@@ -987,8 +1194,25 @@ fn main() {
             storage_info,
             storage_clear,
             update_check,
-            update_install
+            update_install,
+            bar_info,
+            bar_set,
+            bar_welcomed,
+            bar_show,
+            bar_dismiss,
+            bar_fit,
+            bar_open_main,
+            bar_selftest,
+            bar_screen,
+            quit,
+            open_keyboard_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Begone");
+        .build(tauri::generate_context!())
+        .expect("error while starting Begone")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Keep what Fetch learned since the last save.
+                search::save_now();
+            }
+        });
 }

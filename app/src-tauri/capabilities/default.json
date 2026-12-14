@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the main window may do. Begone's own commands are listed in main.rs.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "description": "What Begone's windows may do. Begone's own commands are listed in main.rs; the bar may also be dragged.",
+  "windows": [
+    "main",
+    "bar"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging"
+  ]
 }

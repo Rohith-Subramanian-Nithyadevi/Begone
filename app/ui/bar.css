@@ -1,0 +1,271 @@
+/* Fetch bar: the pill that rests on the desktop.
+ *
+ * The window is transparent; everything you see is drawn here. Windows gives a
+ * transparent WebView2 window no real backdrop blur, so the glass is made of a
+ * deep translucent tint, a bright rim on top and a soft inner sheen. It has to
+ * read on any wallpaper, light or dark, so the tint stays dark enough for white
+ * text on a white wallpaper.
+ */
+
+:root {
+  color-scheme: dark;
+  --ink: #f2f4f8;
+  --ink-2: #c3cad6;
+  --muted: #8f98a8;
+  --accent: #7f97ff;
+  --accent-hi: #a9b8ff;
+  --glass: rgba(14, 17, 23, 0.74);
+  --glass-hi: rgba(22, 27, 36, 0.86);
+  --rim: rgba(255, 255, 255, 0.16);
+  --rim-soft: rgba(255, 255, 255, 0.07);
+  --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--ui);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+}
+.shell.up { flex-direction: column-reverse; }
+
+/* ---------------------------------------------------------------- the pill */
+
+.pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 10px 0 12px;
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.015) 55%, rgba(255, 255, 255, 0.03)),
+    var(--glass);
+  border: 1px solid var(--rim-soft);
+  box-shadow:
+    inset 0 1px 0 var(--rim),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 10px 28px -8px rgba(0, 0, 0, 0.55),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+  cursor: grab;
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+.pill:active { cursor: grabbing; }
+
+/* Awake: the rim picks up the accent so it's clear where typing goes. */
+body.awake .pill {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.02) 55%, rgba(255, 255, 255, 0.04)),
+    var(--glass-hi);
+  box-shadow:
+    inset 0 1px 0 var(--rim),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 0 0 1px rgba(127, 151, 255, 0.45),
+    0 14px 34px -8px rgba(0, 0, 0, 0.65),
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.mark {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  fill: var(--accent);
+  filter: drop-shadow(0 2px 6px rgba(127, 151, 255, 0.35));
+}
+
+#q {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 400 18px/1 var(--display);
+  letter-spacing: 0.005em;
+  caret-color: var(--accent-hi);
+  user-select: text;
+}
+#q::placeholder { color: var(--muted); }
+
+.keys {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.keys kbd {
+  padding: 2px 7px 3px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font: inherit;
+  color: var(--ink-2);
+}
+body.typing .keys { display: none; }
+
+.more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.more svg { width: 16px; height: 16px; fill: currentColor; }
+.more:hover, .more[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
+.more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------------------------------------------------------------- results */
+
+.drop {
+  max-height: 440px;
+  overflow: hidden auto;
+  padding: 6px;
+  border-radius: 20px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.01) 30%),
+    rgba(14, 17, 23, 0.9);
+  border: 1px solid var(--rim-soft);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 40px -10px rgba(0, 0, 0, 0.7);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+.drop[hidden] { display: none; }
+
+.results { list-style: none; margin: 0; padding: 0; }
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  cursor: default;
+}
+.row[aria-selected="true"] { background: rgba(127, 151, 255, 0.16); }
+.row:hover:not([aria-selected="true"]) { background: rgba(255, 255, 255, 0.05); }
+
+.glyph {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  font: 600 13px/1 var(--display);
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.07);
+}
+.glyph.app { background: linear-gradient(160deg, #8ea3ff, #5d75e8); color: #070912; }
+.glyph.k-folder { color: #f2a948; }
+.glyph.k-document { color: #7eb0ff; }
+.glyph.k-picture { color: #63d6a4; }
+.glyph.k-media { color: #e488cf; }
+.glyph.k-program { color: #b79cff; }
+.glyph.k-code { color: #40c3cf; }
+
+.text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.name, .where {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.name { font-size: 14px; color: var(--ink); }
+.name mark { background: none; color: var(--accent-hi); font-weight: 600; }
+.where { font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
+.where bdi { direction: ltr; unicode-bidi: plaintext; }
+
+.hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--muted);
+  visibility: hidden;
+}
+.row[aria-selected="true"] .hint { visibility: visible; }
+
+.group {
+  padding: 8px 12px 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.status {
+  margin: 0;
+  padding: 8px 12px 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.status:empty { display: none; }
+.status button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-hi);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* ---------------------------------------------------------------- menu */
+
+.menu { list-style: none; margin: 0; padding: 0; }
+.menu[hidden] { display: none; }
+.menu button {
+  display: block;
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: 14px var(--ui);
+  text-align: left;
+  cursor: pointer;
+}
+.menu button:hover, .menu button:focus-visible { background: rgba(255, 255, 255, 0.07); outline: 0; }
+.menu li:last-child button { color: #ff9b9b; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pill { transition: none; }
+}
+
+/* Called up with the key: a short settle so the eye finds it. */
+@keyframes settle {
+  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+  to { opacity: 1; transform: none; }
+}
+body.pop .pill { animation: settle 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes open-drop {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.drop:not([hidden]) { animation: open-drop 120ms ease-out; }
+.shell.up .drop:not([hidden]) { animation-name: none; }
+@media (prefers-reduced-motion: reduce) {
+  body.pop .pill, .drop:not([hidden]) { animation: none; }
+}

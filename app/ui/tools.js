@@ -95,8 +95,8 @@
   async function pollIndex() {
     if (pollingIndex) return;
     pollingIndex = true;
-    while (fetchState.status && fetchState.status.state === "building") {
-      await wait(400);
+    while (fetchState.status && (fetchState.status.state === "building" || fetchState.status.checking)) {
+      await wait(fetchState.status.checking ? 2000 : 400);
       try { fetchState.status = await call("search_status"); } catch { break; }
       if (B.state.view === "fetch") { renderFetchStatus(); if ($("fetch-q").value.trim()) runSearch(); }
     }
@@ -114,10 +114,14 @@
       parts.push(h("span", { class: "spinner", "aria-hidden": "true" }),
         h("span", {}, s.files ? `Reading ${drives}: ${count(s.files)} files so far…` : `Getting ${drives || "your drives"} ready…`));
     } else if (s.state === "ready") {
-      const how = s.method === "fileTable"
-        ? `Read ${drives} from the drive’s file table in ${(s.buildMs / 1000).toFixed(1)} s.`
-        : `Listed ${drives} folder by folder in ${(s.buildMs / 1000).toFixed(0)} s.`;
-      parts.push(h("span", {}, `${count(s.files)} files and ${plural(s.apps, "app")}. ${how} ${s.live ? "New and renamed files show up as they happen." : ""}`));
+      const secs = s.buildMs / 1000;
+      const how = s.restored
+        ? `Loaded ${drives} from last time in ${secs < 1 ? `${s.buildMs} ms` : `${secs.toFixed(1)} s`}.`
+        : s.method === "fileTable"
+          ? `Read ${drives} from the drive’s file table in ${secs.toFixed(1)} s.`
+          : `Listed ${drives} folder by folder in ${secs.toFixed(0)} s.`;
+      parts.push(h("span", {}, `${count(s.files)} files and ${plural(s.apps, "app")}. ${how} ${s.live ? "New, renamed and deleted files show up as they happen." : ""}`));
+      if (s.checking) parts.push(h("span", { class: "fetch-checking" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Checking for changes made while Begone was closed. Search away meanwhile."));
       parts.push(h("button", { class: "link", type: "button", onclick: () => startIndex(true) }, "Rebuild"));
     } else if (s.state === "failed") {
       parts.push(h("span", { class: "bad" }, s.error || "Fetch couldn’t read your drives."));
@@ -126,7 +130,7 @@
     box.replaceChildren(...parts);
     if (s.method === "folders" && !(B.state.info && B.state.info.elevated)) {
       box.append(h("span", { class: "fetch-admin" },
-        "With administrator rights, Fetch reads the whole drive in seconds and keeps up with new files. ",
+        "With administrator rights, Fetch reads a whole drive in seconds and, after a restart, catches up on what changed in a moment instead of listing every folder again. ",
         h("button", { class: "link", type: "button", onclick: B.restartAsAdmin }, "Restart as administrator")));
     }
   }
@@ -225,7 +229,7 @@
     enter: () => {
       renderKinds();
       if (!fetchState.started) startIndex(false);
-      else call("search_status").then((s) => { fetchState.status = s; renderFetchStatus(); if (s.state === "building") pollIndex(); }).catch(swallow);
+      else call("search_status").then((s) => { fetchState.status = s; renderFetchStatus(); if (s.state === "building" || s.checking) pollIndex(); }).catch(swallow);
       renderFetchStatus();
       renderHits();
       $("fetch-q").focus();
@@ -708,7 +712,7 @@
   $("upd-check").addEventListener("click", checkUpdate);
 
   B.addView("settings", {
-    enter: () => { renderSettings(); loadStored(); },
+    enter: () => { renderSettings(); loadStored(); if (window.BegoneFetchBar) window.BegoneFetchBar.refresh(); },
     render: renderSettings,
   });
 

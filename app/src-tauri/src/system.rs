@@ -124,13 +124,16 @@ pub fn relaunch_elevated() -> Result<(), String> {
         use windows::Win32::UI::Shell::ShellExecuteW;
         use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        // The new copy waits for this one to close before it starts, since
+        // only one Begone runs at a time.
+        let args = format!("--wait-for {}", std::process::id());
         // SAFETY: valid strings for the duration of the call.
         let result = unsafe {
             ShellExecuteW(
                 None,
                 w!("runas"),
                 &HSTRING::from(exe.as_os_str()),
-                None,
+                &HSTRING::from(args),
                 None,
                 SW_SHOWNORMAL,
             )
@@ -182,6 +185,24 @@ pub fn open_in_explorer(path: &Path) -> Result<(), String> {
 }
 
 /// Settings > Apps > Installed apps, where uninstallers run properly.
+pub fn open_settings_page(uri: &str) -> Result<(), String> {
+    if !uri.starts_with("ms-settings:") {
+        return Err("not a Settings page".into());
+    }
+    #[cfg(windows)]
+    {
+        Command::new("explorer.exe")
+            .arg(uri)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("Settings pages are only available on Windows.".into())
+    }
+}
+
 pub fn open_apps_settings() -> Result<(), String> {
     #[cfg(windows)]
     {
@@ -327,5 +348,122 @@ pub fn open_app(id: &str) -> Result<(), String> {
     {
         let _ = id;
         Err("Opening apps is a Windows feature.".into())
+    }
+}
+
+/// Begone was installed from its MSIX package (it has a package identity).
+pub fn packaged() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
+        use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+        let mut len = 0u32;
+        // SAFETY: asking for the length only.
+        let r = unsafe { GetCurrentPackageFullName(&mut len, None) };
+        r == ERROR_INSUFFICIENT_BUFFER
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Wait up to `secs` for another process to exit.
+pub fn wait_for_exit(pid: u32, secs: u32) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        // SAFETY: handle closed below.
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(h, secs * 1000);
+                let _ = CloseHandle(h);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (pid, secs);
+}
+
+/// Let a copy of Begone started without administrator rights reach this one
+/// when this one has them (Windows blocks that message by default).
+pub fn accept_messages_from_lower_rights() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilter, MSGFLT_ADD, WM_COPYDATA};
+        // SAFETY: plain call.
+        let _ = unsafe { ChangeWindowMessageFilter(WM_COPYDATA, MSGFLT_ADD) };
+    }
+}
+
+/// Copy part of the screen (physical pixels) to a 32-bit BMP file.
+pub fn screen_bmp(rect: (i32, i32, i32, i32), path: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+            DIB_RGB_COLORS, SRCCOPY,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+        // SAFETY: GDI calls on handles made and released here.
+        unsafe {
+            let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+            let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            let x = rect.0.max(vx);
+            let y = rect.1.max(vy);
+            let w = (rect.0 + rect.2).min(vx + vw) - x;
+            let h = (rect.1 + rect.3).min(vy + vh) - y;
+            if w <= 0 || h <= 0 {
+                return Err("the area is off screen".into());
+            }
+            let screen = GetDC(None);
+            let mem = CreateCompatibleDC(Some(screen));
+            let bmp = CreateCompatibleBitmap(screen, w, h);
+            let old = SelectObject(mem, bmp.into());
+            let copied = BitBlt(mem, 0, 0, w, h, Some(screen), x, y, SRCCOPY);
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels = vec![0u8; (w * h * 4) as usize];
+            let rows = GetDIBits(mem, bmp, 0, h as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+            SelectObject(mem, old);
+            let _ = DeleteObject(bmp.into());
+            let _ = DeleteDC(mem);
+            ReleaseDC(None, screen);
+            copied.map_err(|e| e.to_string())?;
+            if rows == 0 {
+                return Err("couldn't read the pixels".into());
+            }
+            let mut file = Vec::with_capacity(54 + pixels.len());
+            let size = 54 + pixels.len() as u32;
+            file.extend_from_slice(b"BM");
+            file.extend_from_slice(&size.to_le_bytes());
+            file.extend_from_slice(&0u32.to_le_bytes());
+            file.extend_from_slice(&54u32.to_le_bytes());
+            file.extend_from_slice(&40u32.to_le_bytes());
+            file.extend_from_slice(&w.to_le_bytes());
+            file.extend_from_slice(&(-h).to_le_bytes());
+            file.extend_from_slice(&1u16.to_le_bytes());
+            file.extend_from_slice(&32u16.to_le_bytes());
+            file.extend_from_slice(&[0u8; 24]);
+            file.extend_from_slice(&pixels);
+            std::fs::write(path, file).map_err(|e| e.to_string())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (rect, path);
+        Err("Screen pictures are a Windows feature.".into())
     }
 }
