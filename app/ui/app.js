@@ -632,8 +632,12 @@
       : `${last.label}: ${bytes(s.tree.s)} in ${plural(s.tree.f, "file")}`;
     $("usage-free").textContent = isDrive ? `${bytes(s.driveFree)} free` : "";
     const bar = $("usage-bar");
+    // When the folders add up to more than Windows says is used, scale the parts
+    // down so the bar still matches used and free space.
+    const counted = segs.reduce((a, [, b]) => a + b, 0);
+    const scale = isDrive && s.overcount > 0 && counted > 0 ? (s.driveTotal - s.driveFree) / counted : 1;
     bar.replaceChildren(...segs.map(([g, b]) =>
-      h("span", { class: g.key === "hidden" ? "hidden-seg" : "", style: `--seg:${g.color};flex:${b} 1 0`, title: `${g.name}: ${bytes(b)}` })));
+      h("span", { class: g.key === "hidden" ? "hidden-seg" : "", style: `--seg:${g.color};flex:${b * scale} 1 0`, title: `${g.name}: ${bytes(b)}` })));
     if (isDrive && s.driveFree > 0) bar.append(h("span", { class: "free", style: `flex:${s.driveFree} 1 0`, title: `Free: ${bytes(s.driveFree)}` }));
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", segs.map(([g, b]) => `${g.name} ${bytes(b)}`).join(", "));
