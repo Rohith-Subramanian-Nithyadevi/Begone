@@ -1,0 +1,30 @@
+[package]
+name = "begone-app"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Begone desktop app: scan, read the reasons, move items to an undo-able holding area"
+publish = false
+
+# The app is its own workspace so its (large) Tauri dependency tree and lock file
+# stay separate from the scanner crates at the repository root.
+[workspace]
+
+[[bin]]
+name = "begone-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+begone-core = { path = "../../crates/begone-core" }
+tauri = { version = "2", features = ["custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
