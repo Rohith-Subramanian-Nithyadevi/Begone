@@ -373,7 +373,9 @@ pub fn wait_for_exit(pid: u32, secs: u32) {
     #[cfg(windows)]
     {
         use windows::Win32::Foundation::CloseHandle;
-        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        use windows::Win32::System::Threading::{
+            OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+        };
         // SAFETY: handle closed below.
         unsafe {
             if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
@@ -391,7 +393,9 @@ pub fn wait_for_exit(pid: u32, secs: u32) {
 pub fn accept_messages_from_lower_rights() {
     #[cfg(windows)]
     {
-        use windows::Win32::UI::WindowsAndMessaging::{ChangeWindowMessageFilter, MSGFLT_ADD, WM_COPYDATA};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            ChangeWindowMessageFilter, MSGFLT_ADD, WM_COPYDATA,
+        };
         // SAFETY: plain call.
         let _ = unsafe { ChangeWindowMessageFilter(WM_COPYDATA, MSGFLT_ADD) };
     }
@@ -406,11 +410,20 @@ pub fn screen_bmp(rect: (i32, i32, i32, i32), path: &Path) -> Result<(), String>
             GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
             DIB_RGB_COLORS, SRCCOPY,
         };
-        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
         // SAFETY: GDI calls on handles made and released here.
         unsafe {
-            let (vx, vy) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
-            let (vw, vh) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+            let (vx, vy) = (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+            );
+            let (vw, vh) = (
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            );
             let x = rect.0.max(vx);
             let y = rect.1.max(vy);
             let w = (rect.0 + rect.2).min(vx + vw) - x;
@@ -436,7 +449,15 @@ pub fn screen_bmp(rect: (i32, i32, i32, i32), path: &Path) -> Result<(), String>
                 ..Default::default()
             };
             let mut pixels = vec![0u8; (w * h * 4) as usize];
-            let rows = GetDIBits(mem, bmp, 0, h as u32, Some(pixels.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+            let rows = GetDIBits(
+                mem,
+                bmp,
+                0,
+                h as u32,
+                Some(pixels.as_mut_ptr().cast()),
+                &mut info,
+                DIB_RGB_COLORS,
+            );
             SelectObject(mem, old);
             let _ = DeleteObject(bmp.into());
             let _ = DeleteDC(mem);

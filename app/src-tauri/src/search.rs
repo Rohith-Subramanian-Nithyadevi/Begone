@@ -447,7 +447,11 @@ pub fn start(
         if !restored.is_empty() {
             crate::log_line(&format!(
                 "search: loaded {} saved from last time in {} ms",
-                restored.iter().map(|v| v.root.as_str()).collect::<Vec<_>>().join(" "),
+                restored
+                    .iter()
+                    .map(|v| v.root.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 started.elapsed().as_millis()
             ));
             *INDEX.write().unwrap() = restored;
@@ -763,10 +767,7 @@ pub(crate) fn on_changes(root: &str, events: &[(u32, String)]) {
         }
     };
     let mut g = INDEX.write().unwrap();
-    let Some(v) = g
-        .iter_mut()
-        .find(|v| v.root == root && v.journal.is_none())
-    else {
+    let Some(v) = g.iter_mut().find(|v| v.root == root && v.journal.is_none()) else {
         return;
     };
     v.ensure_keys();
@@ -817,7 +818,9 @@ pub(crate) fn on_changes(root: &str, events: &[(u32, String)]) {
             Step::Rename(from, to, found) => {
                 let (up, name) = split(&to);
                 match (v.find(&from).filter(|&i| i != 0), folder(v, base, &up, 0)) {
-                    (Some(i), Some(parent)) if v.child(parent, clip(&name.to_lowercase())).is_none() => {
+                    (Some(i), Some(parent))
+                        if v.child(parent, clip(&name.to_lowercase())).is_none() =>
+                    {
                         v.rename(i, parent, &name);
                     }
                     (old, parent) => {
@@ -826,7 +829,16 @@ pub(crate) fn on_changes(root: &str, events: &[(u32, String)]) {
                             net -= 1;
                         }
                         if let (Some(parent), Some((dir, hidden, kids))) = (parent, found) {
-                            net += flatten(v, parent, vec![Item { name, dir, hidden, kids }]);
+                            net += flatten(
+                                v,
+                                parent,
+                                vec![Item {
+                                    name,
+                                    dir,
+                                    hidden,
+                                    kids,
+                                }],
+                            );
                         }
                     }
                 }
@@ -1228,10 +1240,7 @@ mod saved {
 
     fn file_for(root: &str) -> Option<PathBuf> {
         let dir = DIR.lock().unwrap().clone()?;
-        let tag: String = root
-            .chars()
-            .filter(|c| c.is_ascii_alphanumeric())
-            .collect();
+        let tag: String = root.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
         let tag = if tag.len() <= 2 {
             tag
         } else {
@@ -1242,7 +1251,8 @@ mod saved {
     }
 
     fn encode(v: &Volume) -> Vec<u8> {
-        let mut b = Vec::with_capacity(v.entries.len() * 11 + v.names.len() + v.by_record.len() * 12 + 64);
+        let mut b =
+            Vec::with_capacity(v.entries.len() * 11 + v.names.len() + v.by_record.len() * 12 + 64);
         let put32 = |b: &mut Vec<u8>, x: u32| b.extend_from_slice(&x.to_le_bytes());
         let put64 = |b: &mut Vec<u8>, x: u64| b.extend_from_slice(&x.to_le_bytes());
         put32(&mut b, v.root.len() as u32);
@@ -1349,7 +1359,9 @@ mod saved {
             if parent as usize > count {
                 return None;
             }
-            let text = v.names.get(name as usize..name as usize + name_len as usize)?;
+            let text = v
+                .names
+                .get(name as usize..name as usize + name_len as usize)?;
             let low = text.to_lowercase();
             let low = clip(&low);
             let at = v.lower.len() as u32;
@@ -1373,7 +1385,9 @@ mod saved {
     /// Write `v` to its file, replacing the old one only once the new one is
     /// complete.
     pub fn save(v: &Volume) {
-        let Some(path) = file_for(&v.root) else { return };
+        let Some(path) = file_for(&v.root) else {
+            return;
+        };
         let started = Instant::now();
         let body = encode(v);
         v.dirty.store(false, Ordering::Relaxed);
@@ -1413,14 +1427,18 @@ mod saved {
             return None;
         }
         let mut body = Vec::new();
-        flate2::read::DeflateDecoder::new(r).read_to_end(&mut body).ok()?;
+        flate2::read::DeflateDecoder::new(r)
+            .read_to_end(&mut body)
+            .ok()?;
         let Some(v) = decode(&body) else {
             crate::log_line(&format!("search: saved list for {root} didn't check out"));
             return None;
         };
         let serial = volume_serial(root);
         if v.root != root || (serial != 0 && v.serial != serial) {
-            crate::log_line(&format!("search: saved list for {root} is for another drive"));
+            crate::log_line(&format!(
+                "search: saved list for {root} is for another drive"
+            ));
             return None;
         }
         Some(v)
@@ -1537,7 +1555,10 @@ mod watch {
         } {
             Ok(h) => h,
             Err(e) => {
-                crate::log_line(&format!("search: can't follow changes on {root}: {}", e.message()));
+                crate::log_line(&format!(
+                    "search: can't follow changes on {root}: {}",
+                    e.message()
+                ));
                 return;
             }
         };
@@ -1560,7 +1581,10 @@ mod watch {
                 )
             };
             if let Err(e) = r {
-                crate::log_line(&format!("search: stopped following {root}: {}", e.message()));
+                crate::log_line(&format!(
+                    "search: stopped following {root}: {}",
+                    e.message()
+                ));
                 break;
             }
             if got == 0 {
@@ -2027,12 +2051,28 @@ mod tests {
         assert_eq!(r.hits.len(), 1, "new file found from the change notice");
         assert!(r.hits[0].path.contains("Trip"));
         // Reported twice (the folder, then the file): still listed once.
-        on_changes(&root, &[(1, "Downloads/Trip".into()), (1, "Downloads/Trip/boarding pass.pdf".into())]);
+        on_changes(
+            &root,
+            &[
+                (1, "Downloads/Trip".into()),
+                (1, "Downloads/Trip/boarding pass.pdf".into()),
+            ],
+        );
         assert_eq!(search("boarding", Kind::All, 10).hits.len(), 1);
 
         // Renamed, then removed.
-        fs::rename(d.join("drive/Downloads/Trip/boarding pass.pdf"), d.join("drive/Downloads/Trip/ticket.pdf")).unwrap();
-        on_changes(&root, &[(4, "Downloads/Trip/boarding pass.pdf".into()), (5, "Downloads/Trip/ticket.pdf".into())]);
+        fs::rename(
+            d.join("drive/Downloads/Trip/boarding pass.pdf"),
+            d.join("drive/Downloads/Trip/ticket.pdf"),
+        )
+        .unwrap();
+        on_changes(
+            &root,
+            &[
+                (4, "Downloads/Trip/boarding pass.pdf".into()),
+                (5, "Downloads/Trip/ticket.pdf".into()),
+            ],
+        );
         assert_eq!(search("boarding", Kind::All, 10).hits.len(), 0);
         assert_eq!(search("ticket", Kind::All, 10).hits.len(), 1);
         fs::remove_file(d.join("drive/Downloads/Trip/ticket.pdf")).unwrap();
@@ -2053,7 +2093,12 @@ mod tests {
         assert_eq!(search("ticket", Kind::All, 10).hits.len(), 0);
 
         // A damaged file is ignored, never trusted.
-        let file = fs::read_dir(d.join("store")).unwrap().flatten().next().unwrap().path();
+        let file = fs::read_dir(d.join("store"))
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path();
         let mut bytes = fs::read(&file).unwrap();
         bytes.truncate(bytes.len() / 2);
         fs::write(&file, bytes).unwrap();
@@ -2103,7 +2148,10 @@ mod tests {
     #[test]
     fn change_notices_parse() {
         let mut b = Vec::new();
-        let name: Vec<u8> = "a\\b.txt".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let name: Vec<u8> = "a\\b.txt"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
         b.extend_from_slice(&((12 + name.len() + 2) as u32).to_le_bytes());
         b.extend_from_slice(&1u32.to_le_bytes());
         b.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -2114,7 +2162,10 @@ mod tests {
         b.extend_from_slice(&2u32.to_le_bytes());
         b.extend_from_slice(&(second.len() as u32).to_le_bytes());
         b.extend_from_slice(&second);
-        assert_eq!(watch::parse(&b), vec![(1, "a\\b.txt".to_string()), (2, "c".to_string())]);
+        assert_eq!(
+            watch::parse(&b),
+            vec![(1, "a\\b.txt".to_string()), (2, "c".to_string())]
+        );
     }
 
     #[test]

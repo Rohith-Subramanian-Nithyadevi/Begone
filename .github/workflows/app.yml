@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4]
   pull_request:
   workflow_dispatch:
 
@@ -98,6 +98,33 @@ jobs:
           if ($log -notmatch "ui: fetch [1-9]\d* hits") { throw "Fetch found nothing for notepad." }
           if ($log -notmatch "ui: memory [1-9]") { throw "Memory listed no apps." }
           if ($log -notmatch "ui: usb format worked") { throw "Formatting the virtual disk from the window didn't work." }
+          if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
+          if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
+          foreach ($want in "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+            if ($log -match [regex]::Escape($want)) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
+          }
+
+      # Opens Begone a second time, as it would after a restart, and checks that
+      # Fetch loads the list it saved instead of reading every drive again.
+      - name: Open the app again and check Fetch remembers its list
+        shell: pwsh
+        timeout-minutes: 5
+        env:
+          BEGONE_HOME: ${{ runner.temp }}\begone-home
+          BEGONE_LOG: ${{ runner.temp }}\begone-app-2.log
+        run: |
+          Get-ChildItem "$env:BEGONE_HOME" -Recurse -Filter "fetch-*.idx" -ErrorAction SilentlyContinue | Format-Table FullName, Length
+          $app = Start-Process dist/begone-app.exe -ArgumentList "--background" -PassThru
+          $deadline = (Get-Date).AddSeconds(90)
+          while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Seconds 3
+            if ((Test-Path $env:BEGONE_LOG) -and ((Get-Content $env:BEGONE_LOG -Raw) -match "search: (loaded|.*listed)")) { break }
+          }
+          Start-Sleep -Seconds 5
+          if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+          $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "(no log written)" }
+          Write-Host $log
+          if ($log -notmatch "search: loaded") { throw "Fetch didn't load its saved list on the second start." }
 
       # Also prints each screenshot into the log as base64 JPEG lines, so it can be
       # read where artifact downloads aren't available.
@@ -109,7 +136,7 @@ jobs:
           $codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq "image/jpeg" }
           $params = New-Object System.Drawing.Imaging.EncoderParameters 1
           $params.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 85L
-          foreach ($f in Get-ChildItem screenshots -Filter *.png -ErrorAction SilentlyContinue) {
+          foreach ($f in Get-ChildItem screenshots -Include *.png, *.bmp -Recurse -ErrorAction SilentlyContinue) {
             $img = [System.Drawing.Image]::FromFile($f.FullName)
             $ms = New-Object System.IO.MemoryStream
             $img.Save($ms, $codec, $params)
