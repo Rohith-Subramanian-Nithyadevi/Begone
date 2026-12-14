@@ -11,9 +11,9 @@ Begone puts the pieces together:
 
 | Question | How Begone answers it |
 |---|---|
-| Which apps are installed? | Windows Uninstall registry keys, plus Steam library manifests |
-| When was each app last used? | Explorer's UserAssist launch history, Windows Prefetch, Steam's last-played record |
-| Who owns this folder in AppData / ProgramData / My Games? | An owner-matching engine (install paths, names, executables, publisher layout, rarity-weighted word overlap) |
+| Which apps are installed? | Windows Uninstall registry keys, Steam, Epic, GOG and Ubisoft libraries, and Microsoft Store packages, merged so a game is counted once |
+| When was each app last used? | Explorer's UserAssist launch history, Windows Prefetch (run counts and last runs from the files' contents), Windows activity records (BAM), Steam's last-played record |
+| Who owns this folder in AppData / ProgramData / My Games? | Prefetch shows which program touched which folder, so ownership comes from what programs actually did; an owner-matching engine (install paths, names, executables, publisher layout, rarity-weighted word overlap) covers the rest. Store package folders are matched exactly by package family. |
 | Is this a cache? | A small classifier over folder names, file types, machine-generated file names, folder shape, and whether the folder **came back after being removed** |
 | Is it safe? | Every finding has a plain-language reason, a confidence, and warnings (saves, portable apps, near-miss owners) |
 
@@ -32,7 +32,9 @@ And it **never deletes**. You choose an item, Begone moves it to a holding area,
 
 ## Status
 
-**v0.1 (this repo): a working, read-only scanner with an undo-able holding area.**
+**v0.2: a working, read-only scanner with an undo-able holding area.** v0.2 reads
+Prefetch file contents (Windows 10/11 compressed format), Windows activity records,
+Microsoft Store packages and Epic, GOG and Ubisoft libraries.
 It is early. Treat its findings as suggestions and read the reasons.
 
 ## Using it
@@ -78,20 +80,26 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short:
 ```
 collectors (Windows only)            begone-core (any OS, fully tested)
 ─────────────────────────            ──────────────────────────────────
-registry Uninstall keys ─┐           OwnerIndex  ─ who owns each folder
-Steam manifests ─────────┼─► Snapshot ─► Cache model ─ is it disposable
-UserAssist, Prefetch ────┤           Usage resolver ─ when was each app used
+registry Uninstall keys ─┐           Inventory merge ─ one entry per install folder
+Steam/Epic/GOG/Ubisoft ──┤           OwnerIndex  ─ who owns each folder (by name)
+Store packages ──────────┼─► Snapshot ─► ActivityIndex ─ who owns it (by behaviour)
+UserAssist, BAM ─────────┤           Cache model ─ is it disposable
+Prefetch (Xpress+SCCA) ──┤           Usage resolver ─ when was each app used
 scan roots ──────────────┘           Analyzer ─ findings, reasons, confidence
                                      Quarantine ─ move / restore with a manifest
 ```
 
 ## Roadmap
 
-**v0.2: better evidence**
-- Read Prefetch file contents (Windows 10+ compressed format) for run counts and the
-  folders each program touched, which gives a direct program → data-folder link.
-- Map Microsoft Store (`Packages\*`) apps through their package family names.
-- Epic, GOG, EA app, Ubisoft Connect and Battle.net library readers.
+**v0.2: better evidence (done)**
+- Prefetch file contents (Windows 10/11 compressed format): run counts, last eight runs
+  and the folders each program touched, a direct program → data-folder link.
+- Windows activity records (BAM) as a second launch history.
+- Microsoft Store (`Packages\*`) folders mapped through package family names.
+- Epic, GOG and Ubisoft Connect libraries; duplicate entries merged.
+
+**v0.2.x**
+- EA app and Battle.net libraries; GOG Galaxy and Epic play times.
 - Clear old temp files file by file instead of reporting the whole folder.
 
 **v0.3: learning instead of hand-set weights**
