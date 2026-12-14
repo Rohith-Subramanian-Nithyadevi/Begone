@@ -172,6 +172,7 @@ mod win {
         pub bytes: u64,
         pub cpu_time: u64,
         pub readable: bool,
+        pub parent: u32,
     }
 
     struct Owned(HANDLE);
@@ -217,17 +218,18 @@ mod win {
             list.push((
                 e.th32ProcessID,
                 String::from_utf16_lossy(&e.szExeFile[..len]),
+                e.th32ParentProcessID,
             ));
             // SAFETY: as above.
             ok = unsafe { Process32NextW(snap.0, &mut e) }.is_ok();
         }
         list.into_iter()
-            .filter(|(pid, _)| *pid != 0)
-            .map(|(pid, name)| read(pid, name))
+            .filter(|(pid, _, _)| *pid != 0)
+            .map(|(pid, name, parent)| read(pid, name, parent))
             .collect()
     }
 
-    fn read(pid: u32, name: String) -> Proc {
+    fn read(pid: u32, name: String, parent: u32) -> Proc {
         let mut p = Proc {
             pid,
             name,
@@ -235,6 +237,7 @@ mod win {
             bytes: 0,
             cpu_time: 0,
             readable: false,
+            parent,
         };
         // SAFETY: handle wrapped and closed on drop.
         let Ok(h) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
@@ -424,9 +427,21 @@ pub fn snapshot() -> Snapshot {
             }
         };
 
+        // Begone's own window runs in child processes (WebView2). Count them
+        // as Begone, so they're neither flagged nor offered for ending.
+        let ours = own_family(me, &procs);
+        let my_key = procs
+            .iter()
+            .find(|p| p.pid == me)
+            .map(|p| p.path.as_deref().unwrap_or(&p.name).to_lowercase());
+
         let mut groups: HashMap<String, AppMem> = HashMap::new();
         for p in &procs {
-            let key = p.path.as_deref().unwrap_or(&p.name).to_lowercase();
+            let mine = ours.contains(&p.pid);
+            let key = match (&my_key, mine) {
+                (Some(k), true) => k.clone(),
+                _ => p.path.as_deref().unwrap_or(&p.name).to_lowercase(),
+            };
             let file = key.rsplit('\\').next().unwrap_or(&key).to_string();
             let cpu = cpu_of(p.pid, p.cpu_time);
             let windows_part = p
@@ -435,7 +450,7 @@ pub fn snapshot() -> Snapshot {
                 .map_or(!p.readable, |path| path.to_lowercase().starts_with(&windir));
             let protected = windows_part
                 || CRITICAL.contains(&p.name.to_lowercase().as_str())
-                || p.pid == me
+                || mine
                 || p.pid <= 4;
             let g = groups.entry(key.clone()).or_insert_with(|| AppMem {
                 key: key.clone(),
@@ -474,7 +489,9 @@ pub fn snapshot() -> Snapshot {
                 if g.group != "windows" && g.windows > 0 {
                     g.group = "app";
                 }
-                g.flag = judge(g.group, g.bytes, g.cpu, g.usage.as_ref(), now_s);
+                if !g.protected {
+                    g.flag = judge(g.group, g.bytes, g.cpu, g.usage.as_ref(), now_s);
+                }
                 g
             })
             .collect();
@@ -499,6 +516,23 @@ pub fn snapshot() -> Snapshot {
             apps: Vec::new(),
             processes: 0,
             micros: 0,
+        }
+    }
+}
+
+/// The process `me` and everything it started, however deep.
+#[cfg(windows)]
+fn own_family(me: u32, procs: &[win::Proc]) -> std::collections::HashSet<u32> {
+    let mut family = std::collections::HashSet::from([me]);
+    loop {
+        let before = family.len();
+        for p in procs {
+            if p.pid != p.parent && family.contains(&p.parent) {
+                family.insert(p.pid);
+            }
+        }
+        if family.len() == before {
+            return family;
         }
     }
 }

@@ -399,7 +399,7 @@
             h("span", { class: "title" }, h("b", {}, i.name),
               i.missing ? h("span", { class: "chip warn" }, "Program is gone") : null,
               r ? h("span", { class: "chip" }, `Running, ${bytes(r.bytes)}`) : null),
-            h("span", { class: "note" }, `${KIND_WORD[i.kind] || i.kind}. ${i.location}${i.allUsers ? ". For everyone on this PC" : ""}`),
+            h("span", { class: "note" }, `${KIND_WORD[i.kind] || i.kind}. ${i.location}${i.allUsers && !/everyone/i.test(i.location) ? ". For everyone on this PC" : ""}`),
             h("span", { class: "real", title: i.command }, i.command)));
       }))) : null;
     $("startup-groups").replaceChildren(...[
