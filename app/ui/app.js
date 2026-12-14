@@ -450,7 +450,7 @@
           h("button", { class: "btn", onclick: () => openExplorer(f.path) }, "Show in File Explorer")));
     }
 
-    box.replaceChildren(
+    box.replaceChildren(...[
       h("p", { class: "kind-label" }, h("span", { class: "dot" }), f.kind === "Cache" && f.category ? `${k.one}, ${CACHE_WORDS[f.category] || "cache"}` : k.one),
       h("h2", {}, nameOf(f)),
       h("p", { class: "path" }, f.path),
@@ -459,7 +459,7 @@
       h("p", { class: "reason" }, f.reason),
       f.warnings && f.warnings.length ? h("ul", { class: "warnings" }, f.warnings.map((w) => h("li", {}, w))) : null,
       facts,
-      act);
+      act].filter(Boolean));
   }
 
   async function copy(text) {
@@ -567,13 +567,9 @@
     }
     await loadHeld();
     renderFindings();
-    if (info && info.autoscan) {
-      await runScan();
-      if (info.autoscan === "findings" && state.report) show("findings");
-      logEvent(`showing ${document.querySelector(".nav-item[aria-current]").dataset.view}`);
-    }
+    if (info && info.autoscan) await autoscan(info.autoscan);
 
-    // For screenshots: ?view=findings or ?view=holding opens that screen with example data.
+    // Outside the app, ?view=findings or ?view=holding opens that screen with the example data.
     const want = new URLSearchParams(location.search).get("view");
     if (!inApp && want) {
       state.report = structuredClone(demo.report);
@@ -581,6 +577,25 @@
       renderCounts();
       show(want);
     }
+  }
+
+  // CI only (BEGONE_AUTOSCAN): scan, then save a picture of each screen.
+  async function autoscan(mode) {
+    const snap = async (name) => {
+      await wait(1200);
+      logEvent(`snap ${name}`);
+      await call("capture", { name }).catch((e) => logEvent(`snap ${name} failed: ${e}`));
+    };
+    await snap("start");
+    await runScan();
+    await snap("summary");
+    if (mode === "findings" && state.report) {
+      show("findings");
+      await snap("findings");
+      show("holding");
+      await snap("holding");
+    }
+    logEvent("done");
   }
 
   start();

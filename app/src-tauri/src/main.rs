@@ -54,9 +54,16 @@ struct AppInfo {
 
 /// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
 fn cli_path() -> Option<PathBuf> {
+    // Never the app itself: Windows ignores case, so "Begone.exe" and
+    // "begone.exe" would be the same file.
+    let me = std::env::current_exe().ok();
+    let not_me = |p: &PathBuf| match (&me, p.canonicalize()) {
+        (Some(me), Ok(p)) => me.canonicalize().map_or(true, |me| me != p),
+        _ => true,
+    };
     if let Some(p) = std::env::var_os("BEGONE_CLI") {
         let p = PathBuf::from(p);
-        if p.is_file() {
+        if p.is_file() && not_me(&p) {
             return Some(p);
         }
     }
@@ -65,18 +72,16 @@ fn cli_path() -> Option<PathBuf> {
     } else {
         "begone"
     };
-    if let Ok(me) = std::env::current_exe() {
-        if let Some(dir) = me.parent() {
-            let candidate = dir.join(exe_name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    if let Some(dir) = me.as_deref().and_then(|m| m.parent()) {
+        let candidate = dir.join(exe_name);
+        if candidate.is_file() && not_me(&candidate) {
+            return Some(candidate);
         }
     }
     std::env::var_os("PATH").and_then(|paths| {
         std::env::split_paths(&paths)
             .map(|d| d.join(exe_name))
-            .find(|c| c.is_file())
+            .find(|c| c.is_file() && not_me(c))
     })
 }
 
@@ -144,6 +149,8 @@ fn holding_area() -> Result<Quarantine, String> {
 
 /// When `BEGONE_LOG` names a file, append one line to it. Used by CI to check
 /// that the window loaded and the scan ran; does nothing otherwise.
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
 fn log_line(line: &str) {
     if let Some(p) = std::env::var_os("BEGONE_LOG") {
         use std::io::Write;
@@ -152,7 +159,11 @@ fn log_line(line: &str) {
             .append(true)
             .open(p)
         {
-            let _ = writeln!(f, "{line}");
+            let secs = START
+                .get_or_init(std::time::Instant::now)
+                .elapsed()
+                .as_secs_f32();
+            let _ = writeln!(f, "{secs:7.1}s {line}");
         }
     }
 }
@@ -308,13 +319,120 @@ fn open_apps_settings() -> Result<(), String> {
     }
 }
 
+/// Save a PNG of what the window shows to `BEGONE_CAPTURE_DIR\<name>.png`.
+/// Only CI sets that folder; without it this does nothing. It uses WebView2's
+/// own capture, because a screen copy on a build machine can come out blank.
+#[tauri::command]
+fn capture(window: tauri::WebviewWindow, name: String) {
+    let Some(dir) = std::env::var_os("BEGONE_CAPTURE_DIR") else {
+        return;
+    };
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return;
+    }
+    let path = PathBuf::from(dir).join(format!("{name}.png"));
+    log_line(&format!("capture {name} requested"));
+    #[cfg(windows)]
+    {
+        let result = window.with_webview(move |webview| capture_webview(webview, path, name));
+        if let Err(e) = result {
+            log_line(&format!("capture failed: {e}"));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, path);
+        log_line(&format!("capture {name}: only on Windows"));
+    }
+}
+
+/// Logs when one of WebView2's own processes fails, for CI diagnostics.
+#[cfg(windows)]
+fn watch_webview(webview: tauri::webview::PlatformWebview) {
+    use webview2_com::ProcessFailedEventHandler;
+    // SAFETY: plain WebView2 COM calls on the webview's own thread.
+    unsafe {
+        let Ok(core) = webview.controller().CoreWebView2() else {
+            return;
+        };
+        let handler = ProcessFailedEventHandler::create(Box::new(|_, args| {
+            let mut kind = Default::default();
+            if let Some(args) = args {
+                let _ = args.ProcessFailedKind(&mut kind);
+            }
+            log_line(&format!("webview process failed: {kind:?}"));
+            Ok(())
+        }));
+        let mut token = 0;
+        if let Err(e) = core.add_ProcessFailed(&handler, &mut token) {
+            log_line(&format!("could not watch the webview: {e}"));
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture_webview(webview: tauri::webview::PlatformWebview, path: PathBuf, name: String) {
+    use webview2_com::CapturePreviewCompletedHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG;
+    use windows::core::HSTRING;
+    use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_NORMAL;
+    use windows::Win32::System::Com::{IStream, STGM_CREATE, STGM_WRITE};
+    use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+
+    // SAFETY: plain WebView2 and shell COM calls on the webview's own thread.
+    unsafe {
+        let core = match webview.controller().CoreWebView2() {
+            Ok(c) => c,
+            Err(e) => return log_line(&format!("capture {name} failed: {e}")),
+        };
+        let stream = match SHCreateStreamOnFileEx(
+            &HSTRING::from(path.as_os_str()),
+            (STGM_CREATE | STGM_WRITE).0,
+            FILE_ATTRIBUTE_NORMAL.0,
+            true,
+            None::<&IStream>,
+        ) {
+            Ok(s) => s,
+            Err(e) => return log_line(&format!("capture {name} failed: {e}")),
+        };
+        let keep = stream.clone();
+        let done = name.clone();
+        let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
+            drop(keep);
+            log_line(&format!("capture {done}: {result:?}"));
+            Ok(())
+        }));
+        if let Err(e) = core.CapturePreview(
+            COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+            &stream,
+            &handler,
+        ) {
+            log_line(&format!("capture {name} failed: {e}"));
+        }
+    }
+}
+
 fn main() {
+    log_line("app started");
     tauri::Builder::default()
+        .setup(|app| {
+            #[cfg(windows)]
+            if std::env::var_os("BEGONE_LOG").is_some() {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.with_webview(watch_webview);
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = app;
+            Ok(())
+        })
         .on_page_load(|_, payload| {
             log_line(&format!("page {:?}: {}", payload.event(), payload.url()));
         })
         .invoke_handler(tauri::generate_handler![
             log_event,
+            capture,
             app_info,
             scan,
             held,
