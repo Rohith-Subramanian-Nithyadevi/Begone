@@ -12,12 +12,13 @@
 //! 4. Installed apps whose last launch is older than `unused_app_days` are
 //!    reported with their install size plus the data folders matched to them.
 
+use crate::activity::ActivityIndex;
 use crate::cache::{self, CacheKind, REPORT_THRESHOLD};
 use crate::format::{days_between, human_age_days, human_bytes, plural, ymd, DAY};
 use crate::model::{
     AppSource, InstalledApp, RootKind, ScanRoot, SystemSnapshot, UsageKey, UsageSource,
 };
-use crate::owner::{OwnerIndex, OwnerMatch, OWNED};
+use crate::owner::{MatchBasis, OwnerIndex, OwnerMatch, OWNED};
 use crate::paths::{key_is_within, path_key, stem, win_file_name};
 use crate::protect::is_protected;
 use crate::quarantine::path_id;
@@ -92,6 +93,12 @@ pub fn resolve_usage(snap: &SystemSnapshot, index: &OwnerIndex) -> Vec<Option<(i
                 let want = format!("steam:{id}");
                 apps.iter().position(|a| a.id == want)
             }
+            UsageKey::VolumePath(p) => index
+                .app_containing_volume(p)
+                .or_else(|| by_exe(win_file_name(p))),
+            UsageKey::PackageFamily(f) => apps
+                .iter()
+                .position(|a| a.package_family.as_deref() == Some(f.as_str())),
         };
         if let Some(i) = app {
             if out[i].is_none_or(|(t, _)| r.last_run > t) {
@@ -106,6 +113,7 @@ struct Analyzer<'a> {
     snap: &'a SystemSnapshot,
     opts: &'a AnalyzeOptions,
     index: OwnerIndex,
+    activity: ActivityIndex,
     refilled: Vec<PathBuf>,
     reported: HashSet<String>,
     findings: Vec<Finding>,
@@ -138,6 +146,7 @@ impl<'a> Analyzer<'a> {
     fn scan_root(&mut self, root: &ScanRoot) {
         match root.kind {
             RootKind::Temp => self.temp(root),
+            RootKind::StorePackages => self.store_packages(root),
             _ => {
                 for child in subdirs(&root.path) {
                     let name = child
@@ -195,7 +204,18 @@ impl<'a> Analyzer<'a> {
         self.examined += 1;
         let key = path_key(dir);
         let st = folder_stats(dir, &self.opts.walk);
-        let owned = m.filter(|m| m.score >= OWNED);
+        let users = if root.kind == RootKind::ProgramFiles {
+            Vec::new()
+        } else {
+            self.activity.users_of(&key)
+        };
+        let owned = m.filter(|m| m.score >= OWNED).or_else(|| {
+            users.iter().find_map(|u| u.app).map(|app| OwnerMatch {
+                app,
+                score: 0.92,
+                basis: MatchBasis::Activity,
+            })
+        });
         let label = match (owned, vendor) {
             (Some(o), _) => self.app(o.app).name.clone(),
             (None, Some(v)) => format!("{v}\\{name}"),
@@ -220,8 +240,23 @@ impl<'a> Analyzer<'a> {
         let age = st
             .newest_mtime
             .map_or(0, |t| days_between(t, self.opts.now));
-        if age >= self.opts.stale_days {
-            self.leftover(dir, &label, &st, age, m, root);
+        // A program that is not an installed app (a portable tool, a game run
+        // from a folder) used it recently: it is in use, whatever its age.
+        let recent_user = users
+            .first()
+            .filter(|u| days_between(u.last_run, self.opts.now) < self.opts.stale_days);
+        if age >= self.opts.stale_days && recent_user.is_none() {
+            let mut extra = Vec::new();
+            let mut boost = 0.0;
+            if let Some(u) = users.first() {
+                extra.push(format!(
+                    "Windows last saw {} use it on {}, and that program is no longer installed.",
+                    u.program,
+                    ymd(u.last_run)
+                ));
+                boost = 0.05;
+            }
+            self.leftover(dir, &label, &st, age, m, root, extra, boost);
         } else {
             if self.opts.include_unknown {
                 self.push(Finding {
@@ -235,11 +270,19 @@ impl<'a> Analyzer<'a> {
                     owner: Some(label.clone()),
                     last_used: None,
                     last_modified: st.newest_mtime,
-                    reason: format!(
-                        "No installed app matches {}, but something changed it {} ago, so it is still in use.",
-                        quoted(&label),
-                        human_age_days(age)
-                    ),
+                    reason: match recent_user {
+                        Some(u) => format!(
+                            "No installed app matches {}, but Windows saw {} use it on {}, so it is still in use.",
+                            quoted(&label),
+                            u.program,
+                            ymd(u.last_run)
+                        ),
+                        None => format!(
+                            "No installed app matches {}, but something changed it {} ago, so it is still in use.",
+                            quoted(&label),
+                            human_age_days(age)
+                        ),
+                    },
                     warnings: Vec::new(),
                     action: SuggestedAction::ReviewOnly,
                 });
@@ -248,6 +291,7 @@ impl<'a> Analyzer<'a> {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn leftover(
         &mut self,
         dir: &Path,
@@ -256,10 +300,12 @@ impl<'a> Analyzer<'a> {
         age: i64,
         m: Option<OwnerMatch>,
         root: &ScanRoot,
+        extra: Vec<String>,
+        boost: f32,
     ) {
         let stale = self.opts.stale_days;
         let span = (365 - stale).max(1) as f32;
-        let mut c = 0.55 + 0.30 * ((age - stale) as f32 / span).clamp(0.0, 1.0);
+        let mut c = 0.55 + 0.30 * ((age - stale) as f32 / span).clamp(0.0, 1.0) + boost;
         let mut warnings = Vec::new();
         if st.size_bytes > 100 * 1024 * 1024 {
             c += 0.05;
@@ -290,6 +336,18 @@ impl<'a> Analyzer<'a> {
             .newest_mtime
             .map(|t| format!(" (last change {})", ymd(t)))
             .unwrap_or_default();
+        let mut reason = format!(
+            "No installed app matches {}. Nothing inside has changed in {}{}. {} in {}.",
+            quoted(label),
+            human_age_days(age),
+            last,
+            human_bytes(st.size_bytes),
+            plural(st.file_count as i64, "file")
+        );
+        for e in extra {
+            reason.push(' ');
+            reason.push_str(&e);
+        }
         self.push(Finding {
             id: path_id(dir),
             kind: FindingKind::Leftover,
@@ -301,14 +359,7 @@ impl<'a> Analyzer<'a> {
             owner: Some(label.to_string()),
             last_used: None,
             last_modified: st.newest_mtime,
-            reason: format!(
-                "No installed app matches {}. Nothing inside has changed in {}{}. {} in {}.",
-                quoted(label),
-                human_age_days(age),
-                last,
-                human_bytes(st.size_bytes),
-                plural(st.file_count as i64, "file")
-            ),
+            reason,
             warnings,
             action: if c >= 0.5 {
                 SuggestedAction::Quarantine
@@ -407,6 +458,67 @@ impl<'a> Analyzer<'a> {
         });
     }
 
+    /// `%LOCALAPPDATA%\Packages`. Each folder is named after a Store package
+    /// family, so ownership is exact rather than guessed from names.
+    fn store_packages(&mut self, root: &ScanRoot) {
+        for dir in subdirs(&root.path) {
+            let name = win_file_name(&dir.to_string_lossy()).to_string();
+            if is_protected(&name) {
+                continue;
+            }
+            let family = name.to_lowercase();
+            let owner = self
+                .snap
+                .apps
+                .iter()
+                .position(|a| a.package_family.as_deref() == Some(family.as_str()));
+            let pkg = name.split('_').next().unwrap_or(&name).to_string();
+            let label = owner.map_or_else(
+                || crate::launchers::package_display_name(None, &pkg),
+                |i| self.app(i).name.clone(),
+            );
+            self.examined += 1;
+            if let Some(i) = owner {
+                let st = folder_stats(&dir, &self.opts.walk);
+                self.app_data[i].push((dir.clone(), st.size_bytes));
+                // Only folders Windows itself treats as disposable. LocalCache
+                // is NOT one of them: apps keep real data there.
+                for sub in ["TempState", "AC\\INetCache", "AC\\Temp"] {
+                    let p = sub.split('\\').fold(dir.clone(), |p, part| p.join(part));
+                    if p.is_dir() {
+                        let st = folder_stats(&p, &self.opts.walk);
+                        let n = win_file_name(sub).to_string();
+                        self.cache_finding(&p, &n, &st, false, &label);
+                    }
+                }
+                continue;
+            }
+            if !self.snap.store_inventory || pkg.is_empty() {
+                continue;
+            }
+            let st = folder_stats(&dir, &self.opts.walk);
+            if st.file_count == 0 {
+                continue;
+            }
+            let age = st
+                .newest_mtime
+                .map_or(0, |t| days_between(t, self.opts.now));
+            if age < self.opts.stale_days {
+                continue;
+            }
+            let mut extra = vec![format!(
+                "It belongs to the Store package {}, which is not installed for you any more.",
+                quoted(&pkg)
+            )];
+            if dir.join("LocalState").is_dir() {
+                extra.push(
+                    "Store apps keep their settings and files in LocalState inside it.".into(),
+                );
+            }
+            self.leftover(&dir, &label, &st, age, None, root, extra, 0.10);
+        }
+    }
+
     fn temp(&mut self, root: &ScanRoot) {
         self.examined += 1;
         let opts = WalkOptions {
@@ -478,6 +590,10 @@ impl<'a> Analyzer<'a> {
                 .unwrap_or_default();
             let how = match app.source {
                 AppSource::Steam => "Uninstall it from Steam. Saves synced to Steam Cloud stay online if the game supports it.",
+                AppSource::Epic => "Uninstall it from the Epic Games Launcher library.",
+                AppSource::Gog => "Uninstall it from GOG Galaxy, or from Settings > Apps if you installed it without Galaxy.",
+                AppSource::Ubisoft => "Uninstall it from Ubisoft Connect.",
+                AppSource::Store => "Uninstall it from Settings > Apps. Its settings in the Store app folder are removed with it.",
                 _ => "Uninstall it from Settings > Apps so its own uninstaller runs.",
             };
             self.findings.push(Finding {
@@ -508,12 +624,20 @@ impl<'a> Analyzer<'a> {
 }
 
 pub fn analyze(snap: &SystemSnapshot, opts: &AnalyzeOptions) -> Report {
+    // One entry per install folder: a Steam game is also in Windows' list.
+    let merged = SystemSnapshot {
+        apps: crate::inventory::merge(snap.apps.clone()),
+        ..snap.clone()
+    };
+    let snap = &merged;
     let index = OwnerIndex::new(&snap.apps);
     let last_used = resolve_usage(snap, &index);
+    let activity = ActivityIndex::new(&snap.activity, &index);
     let mut a = Analyzer {
         snap,
         opts,
         index,
+        activity,
         refilled: snap
             .quarantined_originals
             .iter()
