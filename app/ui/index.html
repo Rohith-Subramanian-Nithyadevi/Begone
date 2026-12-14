@@ -288,6 +288,15 @@
         <header class="page-head">
           <h1 id="settings-title">Settings</h1>
         </header>
+        <section class="panel" id="bar-panel" aria-labelledby="bar-title">
+          <div class="panel-head">
+            <h2 id="bar-title">Fetch bar</h2>
+            <button class="btn btn-primary" id="bar-open" type="button">Open the bar now</button>
+          </div>
+          <p class="sub">A search bar that pops up over whatever you’re doing. Type part of a name, press Enter, and it opens.</p>
+          <ul class="bar-settings" id="bar-settings"></ul>
+          <div class="copilot-guide" id="copilot-guide"></div>
+        </section>
         <section class="panel" aria-labelledby="upd-title">
           <div class="panel-head">
             <h2 id="upd-title">Updates</h2>
@@ -314,6 +323,21 @@
       </section>
     </main>
   </div>
+
+  <dialog class="dialog dialog-welcome" id="welcome" aria-labelledby="welcome-title">
+    <form method="dialog">
+      <div class="welcome-art" aria-hidden="true">
+        <div class="welcome-pill"><span class="welcome-dot"></span><span>Fetch a file, folder or app</span></div>
+      </div>
+      <h2 id="welcome-title">Find anything without opening Begone</h2>
+      <div class="dialog-body" id="welcome-body"></div>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="later">Maybe later</button>
+        <button class="btn" value="settings" id="welcome-settings">Set up the Copilot key</button>
+        <button class="btn btn-primary" value="try" id="welcome-try">Try it now</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog class="dialog" id="confirm" aria-labelledby="confirm-title">
     <form method="dialog">
@@ -369,5 +393,6 @@
   <script src="demo-data.js"></script>
   <script src="app.js"></script>
   <script src="tools.js"></script>
+  <script src="fetchbar.js"></script>
 </body>
 </html>
