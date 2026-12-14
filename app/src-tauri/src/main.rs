@@ -18,6 +18,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod access;
 mod bar;
 mod memory;
 mod privacy;
@@ -27,6 +28,7 @@ mod startup;
 mod system;
 mod update;
 mod usb;
+mod wincleanup;
 
 use begone_core::quarantine::{Entry, Quarantine};
 use serde::{Deserialize, Serialize};
@@ -236,6 +238,63 @@ async fn pick_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
 
 static SPACE_CANCEL: AtomicBool = AtomicBool::new(false);
 
+/// What Windows' Disk Cleanup lists, measured.
+#[tauri::command]
+async fn wincleanup_list() -> Vec<wincleanup::Category> {
+    tauri::async_runtime::spawn_blocking(wincleanup::list)
+        .await
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+async fn wincleanup_run(ids: Vec<String>) -> Result<wincleanup::Outcome, String> {
+    tauri::async_runtime::spawn_blocking(move || wincleanup::clean(&ids))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn component_store_check() -> Result<wincleanup::ComponentStore, String> {
+    tauri::async_runtime::spawn_blocking(wincleanup::analyze_store)
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Everything in one folder, small items included, each with its size. The
+/// Space view opens this when the user opens a folder's small items, or a
+/// folder the drive overview didn't list inside.
+#[tauri::command]
+async fn space_folder(path: String) -> Result<space::Node, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(&path);
+        if !dir.is_dir() {
+            return Err(format!("{path} isn't a folder any more."));
+        }
+        let (files, bytes, cancel) = (AtomicU64::new(0), AtomicU64::new(0), AtomicBool::new(false));
+        let walk = space::Walk {
+            floor: u64::MAX,
+            files: &files,
+            bytes: &bytes,
+            cancel: &cancel,
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(32)
+            .stack_size(8 << 20)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let started = Instant::now();
+        let node = pool.install(|| space::children(&dir, path.clone(), &walk));
+        log_line(&format!(
+            "space: listed {} items in {path} in {:?}",
+            node.k.len(),
+            started.elapsed()
+        ));
+        Ok(node)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SpaceResult {
@@ -398,7 +457,48 @@ async fn load_state(key: String) -> Result<Option<serde_json::Value>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Read-only scan. Returns the report exactly as `begone scan --json` writes it.
+/// Check each finding against Windows' permissions: leave out what Windows
+/// protects, and mark what needs administrator rights, so nothing offered
+/// fails when it's removed.
+fn mark_access(mut report: serde_json::Value) -> serde_json::Value {
+    use rayon::prelude::*;
+    let Some(list) = report.get_mut("findings").and_then(|f| f.as_array_mut()) else {
+        return report;
+    };
+    let checks: Vec<access::Access> = list
+        .par_iter()
+        .map(|f| {
+            f.get("path")
+                .and_then(|p| p.as_str())
+                .map_or(access::Access::Ok, |p| access::check(Path::new(p)))
+        })
+        .collect();
+    let (mut left_count, mut left_bytes) = (0u64, 0u64);
+    let mut kept = Vec::with_capacity(list.len());
+    for (mut f, a) in std::mem::take(list).into_iter().zip(checks) {
+        match a {
+            access::Access::Protected => {
+                left_count += 1;
+                left_bytes += f.get("size_bytes").and_then(|s| s.as_u64()).unwrap_or(0);
+                log_line(&format!(
+                    "scan: left out {} (Windows protects it)",
+                    f.get("path").and_then(|p| p.as_str()).unwrap_or("?")
+                ));
+            }
+            access::Access::Admin => {
+                f["access"] = "admin".into();
+                kept.push(f);
+            }
+            access::Access::Ok => kept.push(f),
+        }
+    }
+    *list = kept;
+    report["protected_left_out"] = serde_json::json!({ "count": left_count, "bytes": left_bytes });
+    report
+}
+
+/// Read-only scan. Returns the report as `begone scan --json` writes it, with
+/// each finding checked against Windows' permissions.
 #[tauri::command]
 async fn scan(options: ScanOptions) -> Result<serde_json::Value, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -432,6 +532,7 @@ async fn scan(options: ScanOptions) -> Result<serde_json::Value, String> {
             serde_json::from_slice(&bytes)
                 .map_err(|e| format!("The scan report isn't in the expected format: {e}"))
         });
+        let result = result.map(mark_access);
         let _ = std::fs::remove_file(&report_file);
         result
     })
@@ -460,6 +561,23 @@ struct MoveItem {
 struct Failed {
     item: String,
     error: String,
+    /// inUse, admin, protected, gone or other: what the window can offer.
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    apps: Vec<String>,
+}
+
+impl Failed {
+    fn new(item: String, path: &Path, error: &str) -> Self {
+        let why = access::explain(path, error);
+        log_line(&format!("move failed: {} ({}): {error}", item, why.kind));
+        Failed {
+            item,
+            error: why.text,
+            kind: why.kind,
+            apps: why.apps,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -500,10 +618,10 @@ async fn move_to_holding(
                 reason.as_ref(),
             ]) {
                 Ok(_) => done.push(item.path),
-                Err(error) => failed.push(Failed {
-                    item: item.path,
-                    error,
-                }),
+                Err(error) => {
+                    let path = PathBuf::from(&item.path);
+                    failed.push(Failed::new(item.path, &path, &error));
+                }
             }
             let _ = app.emit("batch-progress", BatchProgress { done: i + 1, total });
         }
@@ -536,7 +654,15 @@ async fn delete_for_good(app: tauri::AppHandle, ids: Vec<String>) -> Result<Batc
         for (i, id) in ids.into_iter().enumerate() {
             match run_cli(&["discard".as_ref(), id.as_ref(), "--yes".as_ref()]) {
                 Ok(_) => done.push(id),
-                Err(error) => failed.push(Failed { item: id, error }),
+                Err(error) => {
+                    let stored = holding_area()
+                        .ok()
+                        .and_then(|q| q.entries().ok())
+                        .and_then(|list| list.into_iter().find(|e| e.id == id))
+                        .map(|e| e.stored)
+                        .unwrap_or_default();
+                    failed.push(Failed::new(id, &stored, &error));
+                }
             }
             let _ = app.emit("batch-progress", BatchProgress { done: i + 1, total });
         }
@@ -755,6 +881,17 @@ async fn memory_end(key: String) -> Result<u32, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let r = memory::end_app(&key);
         log_line(&format!("memory: end {key}: {r:?}"));
+        r
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn memory_efficiency(key: String, on: bool) -> Result<u32, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = memory::set_efficiency(&key, on);
+        log_line(&format!("memory: efficiency {on} {key}: {r:?}"));
         r
     })
     .await
@@ -1071,6 +1208,11 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 fn main() {
     log_line("app started");
     let args: Vec<String> = std::env::args().collect();
+    // A helper copy started with administrator rights for one cleanup job:
+    // do it and close, before anything that would hand off to the running copy.
+    if wincleanup::helper_main(&args) {
+        return;
+    }
     // After "Restart as administrator", wait for the old copy to close, since
     // only one Begone runs at a time.
     if let Some(pid) = args
@@ -1165,6 +1307,10 @@ fn main() {
             drives,
             pick_folder,
             space_scan,
+            space_folder,
+            wincleanup_list,
+            wincleanup_run,
+            component_store_check,
             cancel_space,
             paths_exist,
             restart_as_admin,
@@ -1186,6 +1332,7 @@ fn main() {
             usb_format,
             memory_snapshot,
             memory_end,
+            memory_efficiency,
             start_program,
             startup_list,
             startup_set,

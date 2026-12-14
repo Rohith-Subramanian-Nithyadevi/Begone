@@ -66,6 +66,7 @@
     startup_set: () => loadStartup(true),
     privacy_set: () => loadPrivacy(),
     start_program: () => tickMemory(),
+    memory_efficiency: () => tickMemory(),
   };
 
   // ---------------------------------------------------------------- Fetch
@@ -275,7 +276,19 @@
     $("mem-legend").replaceChildren(...segs.map(([, v, c, name]) => h("li", {}, h("span", { class: "swatch", style: `--seg:${c}` }), name, h("b", {}, bytes(v)))),
       h("li", {}, h("span", { class: "swatch", style: "--seg:var(--line)" }), "Free", h("b", {}, bytes(s.available))));
 
-    const flagged = s.apps.filter((a) => a.flag && !a.protected);
+    const hogs = s.apps.filter((a) => a.hog && !a.protected).sort((x, y) => y.cpuAvg - x.cpuAvg);
+    const hbox = $("mem-hogs");
+    hbox.hidden = !hogs.length;
+    if (hogs.length) {
+      const power = s.onBattery === true
+        ? `You’re on battery${s.battery != null ? ` at ${s.battery}%` : ""}, so this shortens how long it lasts.`
+        : s.onBattery === false ? "You’re plugged in now; on battery this would shorten how long it lasts." : null;
+      hbox.replaceChildren(
+        h("h2", {}, `${plural(hogs.length, "app")} ${hogs.length === 1 ? "is" : "are"} working hard in the background`),
+        h("p", { class: "why" }, "Efficiency mode keeps an app running but slows it right down, as Task Manager does. Ending it stops it until it starts again.", power ? ` ${power}` : ""),
+        h("ul", { class: "mem-rows" }, ...hogs.map((a) => memRow(a, true))));
+    }
+    const flagged = s.apps.filter((a) => a.flag && !a.protected && !a.hog);
     const fbox = $("mem-flagged");
     fbox.hidden = !flagged.length;
     if (flagged.length) {
@@ -285,7 +298,7 @@
         h("ul", { class: "mem-rows" }, ...flagged.map(memRow)));
     }
     $("mem-groups").replaceChildren(...GROUPS.map((g) => {
-      const list = s.apps.filter((a) => a.group === g.key && !(a.flag && !a.protected));
+      const list = s.apps.filter((a) => a.group === g.key && !((a.flag || a.hog) && !a.protected));
       const total = s.apps.filter((a) => a.group === g.key).reduce((t, a) => t + a.bytes, 0);
       const open = memState.open.has(g.key);
       return h("section", { class: "group mem-group" },
@@ -297,21 +310,40 @@
     }));
   }
 
-  function memRow(a) {
+  function memRow(a, hogRow) {
     const u = a.usage;
     const last = u && u.lastRun ? `Last opened ${age(u.lastRun)}` : u ? "Opened before, date unknown" : null;
     const item = startupFor(a.path);
-    return h("li", { class: `mem-row${a.flag ? " flagged-row" : ""}` },
+    const why = hogRow ? a.hog : a.flag;
+    return h("li", { class: `mem-row${why ? " flagged-row" : ""}` },
       h("span", { class: "label" },
-        h("b", {}, a.name, a.pids.length > 1 ? h("small", {}, ` ${a.pids.length} processes`) : null),
-        a.flag ? h("span", { class: "why" }, a.flag) : last ? h("span", { class: "note" }, last) : null,
+        h("b", {}, a.name, a.pids.length > 1 ? h("small", {}, ` ${a.pids.length} processes`) : null,
+          a.efficient ? h("span", { class: "chip", title: "Begone slowed it down to save power" }, "Efficiency mode") : null),
+        why ? h("span", { class: "why" }, why) : last ? h("span", { class: "note" }, last) : null,
         a.path ? h("span", { class: "real" }, a.path) : null),
       h("span", { class: "cpu" }, a.cpu >= 0.1 ? `${a.cpu.toFixed(1)}% CPU` : "idle"),
       h("span", { class: "size" }, bytes(a.bytes)),
       h("span", { class: "row-actions" },
         item && item.enabled ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setStartup(item, false) }, "Stop it starting") : null,
+        !a.protected && (hogRow || a.efficient)
+          ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setEfficiency(a, !a.efficient) }, a.efficient ? "Back to normal" : "Efficiency mode")
+          : null,
         a.protected ? h("span", { class: "chip lock", title: "Part of Windows or Begone" }, "Kept") :
           h("button", { class: "btn btn-sm", type: "button", onclick: () => endApp(a) }, "End")));
+  }
+
+  async function setEfficiency(a, on) {
+    await change({
+      title: on ? `Put ${a.name} in efficiency mode?` : `Return ${a.name} to normal speed?`,
+      body: on
+        ? [`${a.name} keeps running, at the lowest priority and on the processor’s slowest, most efficient setting. It may take longer to sync or finish what it’s doing.`, "Windows forgets this when the app restarts."]
+        : [`${a.name} goes back to normal priority and speed.`],
+      ok: on ? "Slow it down" : "Return to normal",
+      run: () => call("memory_efficiency", { key: a.key, on }),
+      record: on ? `Put ${a.name} in efficiency mode` : `Returned ${a.name} to normal speed`,
+      undo: { label: on ? "Back to normal" : "Efficiency mode", call: "memory_efficiency", args: { key: a.key, on: !on } },
+    });
+    tickMemory();
   }
 
   async function endApp(a) {
@@ -608,7 +640,7 @@
 
   const DATA = {
     scans: { name: "Saved scans", note: "The last scan and the list of earlier scans on Overview." },
-    search: { name: "Fetch index", note: "The list of files Fetch searches. Kept in memory only; it builds again when you open Fetch." },
+    search: { name: "Fetch index", note: "The list of files Fetch searches, saved so Begone doesn’t read your drives again at every start. Clearing it makes Fetch read every drive again next time." },
     webview: { name: "Window cache", note: "Files the app’s window keeps, like any browser. Clearing it also forgets the window’s own settings." },
     changes: { name: "Changes list", note: "The list below. Clearing it removes the Undo buttons, not the changes." },
     prefs: { name: "Your choices", note: "The drive you picked, scan settings and the hidden info card." },
@@ -733,7 +765,9 @@
     await snap("fetch");
     B.show("memory");
     await wait(2500);
-    logEvent(`memory ${memState.snap ? `${memState.snap.apps.length} apps, ${memState.snap.apps.filter((a) => a.flag).length} flagged` : "none"}`);
+    // CPU averages settle over a few snapshots.
+    await wait(6000);
+    logEvent(`memory ${memState.snap ? `${memState.snap.apps.length} apps, ${memState.snap.apps.filter((a) => a.flag).length} flagged, ${memState.snap.apps.filter((a) => a.hog).length} busy, battery ${memState.snap.onBattery}` : "none"}`);
     await snap("memory");
     B.show("startup");
     for (let i = 0; i < 60 && !startupState.items; i += 1) await wait(500);
