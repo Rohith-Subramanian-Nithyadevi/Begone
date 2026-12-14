@@ -79,11 +79,13 @@ impl Walk<'_> {
 }
 
 /// One entry of a folder listing.
-struct Ent {
-    name: String,
-    dir: bool,
+pub(crate) struct Ent {
+    pub name: String,
+    pub dir: bool,
+    /// Hidden or system file.
+    pub hidden: bool,
     /// A symbolic link or junction: skipped, so nothing is counted twice.
-    link: bool,
+    pub link: bool,
     /// Bytes it takes on this PC (cloud-only files count as zero).
     size: u64,
 }
@@ -93,7 +95,7 @@ struct Ent {
 /// faster than asking each file for its metadata, and doesn't wake up antivirus
 /// file scanning. `None` means the folder couldn't be opened.
 #[cfg(windows)]
-fn list(dir: &Path) -> Option<Vec<Ent>> {
+pub(crate) fn list(dir: &Path) -> Option<Vec<Ent>> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::{
@@ -152,6 +154,7 @@ fn list(dir: &Path) -> Option<Vec<Ent>> {
             out.push(Ent {
                 name: String::from_utf16_lossy(name),
                 dir: attrs & FILE_ATTRIBUTE_DIRECTORY.0 != 0,
+                hidden: attrs & 0x6 != 0,
                 link,
                 size: if cloud_only {
                     0
@@ -171,7 +174,7 @@ fn list(dir: &Path) -> Option<Vec<Ent>> {
 }
 
 #[cfg(not(windows))]
-fn list(dir: &Path) -> Option<Vec<Ent>> {
+pub(crate) fn list(dir: &Path) -> Option<Vec<Ent>> {
     let entries = fs::read_dir(dir).ok()?;
     Some(
         entries
@@ -183,8 +186,10 @@ fn list(dir: &Path) -> Option<Vec<Ent>> {
                 } else {
                     0
                 };
+                let name = e.file_name().to_string_lossy().into_owned();
                 Some(Ent {
-                    name: e.file_name().to_string_lossy().into_owned(),
+                    hidden: name.starts_with('.'),
+                    name,
                     dir: ft.is_dir(),
                     link: ft.is_symlink(),
                     size,

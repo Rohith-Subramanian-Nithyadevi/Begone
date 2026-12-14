@@ -110,6 +110,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "webview2-com",
  "windows",
+ "winreg",
 ]
 
 [[package]]
