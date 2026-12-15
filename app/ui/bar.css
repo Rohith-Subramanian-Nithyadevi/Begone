@@ -337,16 +337,18 @@ body.up .body[hidden] { display: none; }
 /* ---------------------------------------------------------------- edges */
 
 /* Grab either end of the bar to make it wider or narrower. */
+/* Grips for resizing sit on the glass's own ends, since Windows shows
+ * nothing outside the glass. */
 .edge {
   position: absolute;
   top: 12px;
-  width: 16px;
+  width: 8px;
   height: 56px;
   z-index: 5;
   cursor: ew-resize;
 }
-.edge.left { left: 2px; }
-.edge.right { right: 2px; }
+.edge.left { left: 18px; }
+.edge.right { right: 18px; }
 body.up .edge { top: auto; bottom: 28px; }
 
 /* ---------------------------------------------------------------- motion */

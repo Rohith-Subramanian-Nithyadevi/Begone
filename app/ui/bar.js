@@ -171,7 +171,8 @@
 
   // ---------- shape: Windows draws only the glass pieces and their shadows
 
-  const GROW = { side: 16, top: 2, bottom: 28 };
+  // The shape is exactly the glass: Windows shows nothing around it.
+  const GROW = { side: 0, top: 0, bottom: 0 };
   let lastShape = "";
   function piece(node) {
     const p = at(node);
