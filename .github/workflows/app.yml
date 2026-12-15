@@ -79,6 +79,10 @@ jobs:
           BEGONE_ALLOW_VHD: "1"
         run: |
           New-Item -ItemType Directory -Force screenshots | Out-Null
+          # A few empty documents of common types, so Fetch has typed files to show.
+          $docs = Join-Path $env:USERPROFILE "Documents\Begone sample"
+          New-Item -ItemType Directory -Force $docs | Out-Null
+          foreach ($ext in "pdf", "docx", "md", "xlsx", "pptx", "txt", "py") { New-Item -ItemType File -Force (Join-Path $docs "begone sample.$ext") | Out-Null }
           # A program with no window that keeps the processor busy, so Memory
           # has something to call out.
           $busy = Start-Process pwsh -ArgumentList "-NoProfile","-Command","while (`$true) { }" -WindowStyle Hidden -PassThru
@@ -109,6 +113,8 @@ jobs:
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
           if ($log -notmatch "bar icons [1-9]\d* of") { throw "The Fetch bar showed no app icons." }
           if ($log -notmatch "privacy [^\r\n]*location") { throw "The mic and camera page has no location list." }
+          if ($log -notmatch "bar types [^\r\n]*pdf") { throw "The Fetch bar showed no PDF tile for the sample files." }
+          if ($log -notmatch "fetch types [^\r\n]*pdf") { throw "The Fetch screen showed no PDF tile for the sample files." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
           foreach ($want in "bar: screen picture bar-pill saved", "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }

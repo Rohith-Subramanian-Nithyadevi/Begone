@@ -51,17 +51,8 @@
   const KIND_BY_HIT = Object.fromEntries(KINDS.filter((k) => k.hit).map((k) => [k.hit, k]));
   const SHOWN_ONE_KIND = 60;
 
-  // Small white drawings for the result tiles; static markup, no user text.
-  const TILE = {
-    document: '<path d="M6 3h5l3 3v11H6z"/><path d="M11 3v3h3M8.5 10.5h3M8.5 13h3"/>',
-    folder: '<path d="M3 6.5c0-.8.6-1.5 1.4-1.5h3.3l1.5 1.6h6.4c.8 0 1.4.6 1.4 1.4v6.6c0 .8-.6 1.4-1.4 1.4H4.4c-.8 0-1.4-.6-1.4-1.4z"/>',
-    picture: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M5.5 13.5l3.5-4 2.5 3 1.5-1.5 2 2.5"/>',
-    media: '<path d="M8 6.5v7l6-3.5z"/>',
-    code: '<path d="M8 6l-4 4 4 4M12 6l4 4-4 4"/>',
-    program: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M3.5 8h13"/>',
-    archive: '<rect x="4" y="4" width="12" height="12" rx="2"/><path d="M10 4v6M9 6h2M9 8h2"/>',
-    file: '<path d="M6 3h5l3 3v11H6z"/><path d="M11 3v3h3"/>',
-  };
+  // Result tiles and file-type tiles, shared with the Fetch screen.
+  const { extOf, fileTile } = window.BegoneTypes;
 
   const st = {
     filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
@@ -295,23 +286,6 @@
     return d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   }
 
-  // File types that get their own tile: a colour and a short mark, by extension.
-  const MD_MARK = '<svg viewBox="0 0 20 20"><path d="M3 13.5v-7l3 3.5 3-3.5v7"/><path d="M14 6.5v7M11.5 11l2.5 2.5 2.5-2.5"/></svg>';
-  const TYPE = {
-    pdf: { c: "pdf", t: "PDF" },
-    doc: { c: "word", t: "W", big: true }, docx: { c: "word", t: "W", big: true }, odt: { c: "word", t: "W", big: true }, rtf: { c: "word", t: "RTF" }, pages: { c: "word", t: "W", big: true },
-    xls: { c: "excel", t: "X", big: true }, xlsx: { c: "excel", t: "X", big: true }, ods: { c: "excel", t: "X", big: true }, numbers: { c: "excel", t: "X", big: true }, csv: { c: "excel", t: "CSV" },
-    ppt: { c: "slides", t: "P", big: true }, pptx: { c: "slides", t: "P", big: true }, odp: { c: "slides", t: "P", big: true }, key: { c: "slides", t: "P", big: true },
-    md: { c: "md", svg: MD_MARK },
-    txt: { c: "text", t: "TXT" },
-    epub: { c: "book", t: "EPUB", small: true },
-    js: { c: "js", t: "JS" }, jsx: { c: "js", t: "JSX" }, ts: { c: "ts", t: "TS" }, tsx: { c: "ts", t: "TSX" },
-    py: { c: "py", t: "PY" }, ipynb: { c: "py", t: "IPY" }, rs: { c: "rs", t: "RS" }, go: { c: "go", t: "GO" },
-    java: { c: "java", t: "JAVA", small: true }, kt: { c: "java", t: "KT" }, c: { c: "cpp", t: "C" }, h: { c: "cpp", t: "H" }, cpp: { c: "cpp", t: "C++" }, hpp: { c: "cpp", t: "H++" }, cs: { c: "cs", t: "C#" },
-    html: { c: "html", t: "HTML", small: true }, css: { c: "css", t: "CSS" }, json: { c: "data", t: "{ }" }, toml: { c: "data", t: "TOML", small: true }, yaml: { c: "data", t: "YML" }, yml: { c: "data", t: "YML" },
-    sql: { c: "data", t: "SQL" }, sh: { c: "shell", t: "SH" }, ps1: { c: "shell", t: "PS" }, bat: { c: "shell", t: "BAT" }, cmd: { c: "shell", t: "CMD" }, swift: { c: "swift", t: "SW" },
-  };
-  const extOf = (name) => { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; };
 
   // Apps' own icons: asked for once each, kept for as long as the bar runs.
   // Until one arrives the tile shows the app's first letter.
@@ -343,16 +317,7 @@
       else t.textContent = row.name.slice(0, 1).toUpperCase();
       return t;
     }
-    const type = !row.dir && TYPE[extOf(row.name)];
-    if (type) {
-      const t = el("span", { class: `tile ft ft-${type.c}`, "aria-hidden": "true" });
-      if (type.svg) t.innerHTML = type.svg;
-      else t.append(el("span", { class: type.big ? "mk big" : type.small ? "mk small" : "mk" }, type.t));
-      return t;
-    }
-    const t = el("span", { class: `tile t-${row.kind || "file"}`, "aria-hidden": "true" });
-    t.innerHTML = `<svg viewBox="0 0 20 20">${TILE[row.kind] || TILE.file}</svg>`;
-    return t;
+    return fileTile(row, "tile");
   }
 
   function render() {
@@ -665,11 +630,13 @@
     const apps = st.rows.filter((x) => x.app);
     log(`bar icons ${apps.filter((x) => icons.get(x.id)).length} of ${apps.length}`);
     await call("capture", { name: "bar" }).catch(() => {});
-    q.value = "readme";
+    await wait(500); // the picture is taken a moment after the call returns
+    q.value = "begone sample";
     await run();
     log(`bar types ${[...new Set(st.rows.filter((x) => !x.app && !x.dir).map((x) => extOf(x.name)))].join(" ")}`);
     await wait(500);
     await call("capture", { name: "bar-types" }).catch(() => {});
+    await wait(500);
     q.value = "notepad";
     await run();
     await wait(300);

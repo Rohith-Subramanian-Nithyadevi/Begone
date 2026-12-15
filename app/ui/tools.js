@@ -76,7 +76,34 @@
     ["media", "Music and video"], ["programs", "Programs"], ["code", "Code"],
   ];
   const fetchState = { kind: "all", seq: 0, results: null, sel: 0, status: null, started: false };
-  const KIND_MARK = { folder: "▰", document: "≡", picture: "◩", media: "▶", program: "◆", code: "{}", file: "·" };
+  const { fileTile } = window.BegoneTypes;
+
+  // Apps' own icons, asked for in the background once each; the letter shows
+  // until one arrives.
+  const appIcons = new Map();
+  const askingIcons = new Set();
+  function appGlyph(a) {
+    const url = appIcons.get(a.id);
+    const g = h("span", { class: `app-glyph${url ? " has-icon" : ""}`, "aria-hidden": "true", "data-app": a.id });
+    if (url) g.append(h("img", { alt: "", draggable: "false", src: url }));
+    else g.textContent = a.name.slice(0, 1).toUpperCase();
+    return g;
+  }
+  async function fetchAppIcons(apps) {
+    const want = [...new Set(apps.map((a) => a.id).filter((id) => !appIcons.has(id) && !askingIcons.has(id)))];
+    if (!want.length) return;
+    for (const id of want) askingIcons.add(id);
+    let got = {};
+    try { got = (await call("app_icons", { ids: want })) || {}; } catch { /* letters stay */ }
+    for (const id of want) { askingIcons.delete(id); appIcons.set(id, got[id] || null); }
+    for (const g of document.querySelectorAll("#fetch-apps .app-glyph[data-app]")) {
+      const url = appIcons.get(g.dataset.app);
+      if (url && !g.classList.contains("has-icon")) {
+        g.replaceChildren(h("img", { alt: "", draggable: "false", src: url }));
+        g.classList.add("has-icon", "fresh");
+      }
+    }
+  }
 
   function renderKinds() {
     $("fetch-kinds").replaceChildren(...KINDS.map(([k, name]) => h("button", {
@@ -169,15 +196,16 @@
     $("fetch-time").textContent = r ? `${count(r.total)} found in ${r.micros < 1000 ? `${r.micros} µs` : `${(r.micros / 1000).toFixed(1)} ms`}` : "";
     $("fetch-apps").replaceChildren(...(r ? r.apps : []).map((a) => h("li", {},
       h("button", { class: "app-hit", type: "button", onclick: () => openApp(a), title: `Open ${a.name}` },
-        h("span", { class: "app-glyph", "aria-hidden": "true" }, a.name.slice(0, 1).toUpperCase()),
+        appGlyph(a),
         h("span", { class: "app-name" }, ...marked(a.name, q))))));
+    if (r && r.apps.length) fetchAppIcons(r.apps);
     const hits = r ? r.hits : [];
     $("fetch-hits").replaceChildren(...hits.map((hit, i) => h("li", {
       class: "hit", role: "option", "aria-selected": String(i === fetchState.sel), id: `hit-${i}`,
       ondblclick: () => openHit(hit),
       onclick: () => { fetchState.sel = i; markSel(); },
     },
-    h("span", { class: `hit-kind k-${hit.kind}`, "aria-hidden": "true" }, KIND_MARK[hit.kind] || "·"),
+    fileTile(hit, "hit-kind"),
     h("span", { class: "hit-text" },
       h("span", { class: "hit-name" }, ...marked(hit.name, q)),
       h("span", { class: "hit-folder" }, hit.folder)),
@@ -764,7 +792,14 @@
     runSearch();
     await wait(800);
     logEvent(`fetch ${fetchState.results ? `${fetchState.results.total} hits, ${fetchState.results.apps.length} apps, ${fetchState.results.micros} us` : "no results"}; index ${JSON.stringify(fetchState.status)}`);
+    for (let i = 0; i < 15 && fetchState.results && fetchState.results.apps.some((a) => !appIcons.has(a.id)); i += 1) await wait(100);
+    logEvent(`fetch icons ${fetchState.results ? fetchState.results.apps.filter((a) => appIcons.get(a.id)).length : 0} of ${fetchState.results ? fetchState.results.apps.length : 0}`);
     await snap("fetch");
+    $("fetch-q").value = "begone sample";
+    runSearch();
+    await wait(800);
+    logEvent(`fetch types ${[...document.querySelectorAll("#fetch-hits .ft")].map((t) => t.className.replace(/.*ft-/, "")).join(" ")}`);
+    await snap("fetch-types");
     B.show("memory");
     await wait(2500);
     // CPU averages settle over a few snapshots.

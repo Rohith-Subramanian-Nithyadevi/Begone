@@ -486,6 +486,11 @@ input[type="checkbox"] { accent-color: var(--accent); width: 16px; height: 16px;
 .app-hit { display: flex; align-items: center; gap: 10px; padding: 7px 14px 7px 7px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); cursor: pointer; }
 .app-hit:hover { border-color: var(--accent); background: #10142a; }
 .app-glyph { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: #2a3a8a; color: #dfe5ff; font: 600 14px var(--display); }
+.app-glyph.has-icon { background: none; }
+.app-glyph img { width: 30px; height: 30px; display: block; }
+.app-glyph.fresh img { animation: icon-in 160ms ease-out; }
+@keyframes icon-in { from { opacity: 0; transform: scale(0.92); } }
+@media (prefers-reduced-motion: reduce) { .app-glyph.fresh img { animation: none; } }
 .app-name { font-weight: 500; }
 mark { background: none; color: var(--accent-hi); font-weight: 600; }
 .hits { display: grid; gap: 1px; }
@@ -495,13 +500,11 @@ mark { background: none; color: var(--accent-hi); font-weight: 600; }
 }
 .hit:hover { background: var(--panel); }
 .hit[aria-selected="true"] { background: var(--raised); box-shadow: inset 2px 0 0 var(--accent); }
-.hit-kind { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-size: 12px; background: var(--raised); color: var(--muted); }
-.k-folder { color: var(--g-files); }
-.k-document { color: var(--logs); }
-.k-picture { color: var(--g-games); }
-.k-media { color: var(--unused); }
-.k-program { color: var(--g-apps); }
-.k-code { color: var(--ok); font-family: Consolas, monospace; }
+.hit-kind { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3); }
+.hit-kind svg { width: 16px; height: 16px; }
+.hit-kind .mk { font-size: 9px; }
+.hit-kind .mk.big { font-size: 15px; }
+.hit-kind .mk.small { font-size: 7px; }
 .hit-text { min-width: 0; display: grid; }
 .hit-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hit-folder { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
