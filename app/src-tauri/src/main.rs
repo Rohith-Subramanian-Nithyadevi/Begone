@@ -1111,10 +1111,59 @@ fn bar_dismiss(app: tauri::AppHandle) {
 /// The bar's page asks for room for its results. Returns true when they
 /// open above the bar.
 #[tauri::command]
-fn bar_fit(app: tauri::AppHandle, height: f64) -> bool {
+fn bar_fit(app: tauri::AppHandle, height: f64) -> Option<bar::Fit> {
+    app.get_webview_window("bar").map(|w| bar::fit(&w, height))
+}
+
+/// The bar's page finished fading the bar out, so the window can go.
+#[tauri::command]
+fn bar_out_done(app: tauri::AppHandle, gen: u64) {
+    bar::step_done(&app, gen, false);
+}
+
+/// The bar's page is ready to fade in: show the window. Returns false when
+/// that opening was overtaken by another move.
+#[tauri::command]
+fn bar_in_ready(app: tauri::AppHandle, gen: u64) -> bool {
+    bar::step_done(&app, gen, false)
+}
+
+/// What the bar is doing, for its page when it starts.
+#[tauri::command]
+fn bar_state(app: tauri::AppHandle) -> bar::State {
+    bar::state(&app)
+}
+
+/// The bar's edge was dragged: make it wider or narrower.
+#[tauri::command]
+fn bar_resize(app: tauri::AppHandle, width: f64, from_left: bool) -> f64 {
     app.get_webview_window("bar")
-        .map(|w| bar::fit(&w, height))
-        .unwrap_or(false)
+        .map(|w| bar::resize(&w, width, from_left))
+        .unwrap_or(width)
+}
+
+/// An edge of the bar was grabbed, to make it wider or narrower.
+#[tauri::command]
+fn bar_edge_start(app: tauri::AppHandle, from_left: bool) {
+    if let Some(w) = app.get_webview_window("bar") {
+        bar::edge_start(&app, &w, from_left);
+    }
+}
+
+/// The grabbed edge moved.
+#[tauri::command]
+fn bar_edge_move(app: tauri::AppHandle) -> f64 {
+    app.get_webview_window("bar")
+        .map(|w| bar::edge_move(&app, &w))
+        .unwrap_or(0.0)
+}
+
+/// Make the whole bar bigger or smaller.
+#[tauri::command]
+fn bar_zoom(app: tauri::AppHandle, zoom: f64) -> f64 {
+    app.get_webview_window("bar")
+        .map(|w| bar::set_zoom(&w, zoom))
+        .unwrap_or(1.0)
 }
 
 /// The bar's page names its visible pieces, so the window is cut to them.
@@ -1426,6 +1475,13 @@ fn main() {
             bar_dismiss,
             bar_fit,
             bar_shape,
+            bar_out_done,
+            bar_in_ready,
+            bar_state,
+            bar_resize,
+            bar_zoom,
+            bar_edge_start,
+            bar_edge_move,
             bar_open_main,
             take_view,
             bar_selftest,
