@@ -454,6 +454,8 @@
   // ---------------------------------------------------------------- Mic and camera
 
   let devices = null;
+  const DEVICE_WORD = { microphone: "microphone", webcam: "camera", location: "location" };
+  const deviceWord = (d) => DEVICE_WORD[d.id] || d.name.toLowerCase();
   async function loadPrivacy() {
     try { devices = await call("privacy_list"); } catch (e) { toast(e.message); }
     const live = (devices || []).some((d) => d.apps.some((a) => a.inUse));
@@ -462,7 +464,7 @@
   }
 
   async function setAccess(device, target, allow, label) {
-    const what = device.id === "webcam" ? "camera" : "microphone";
+    const what = deviceWord(device);
     const body = target === "device"
       ? [allow ? `Apps you allow below can use your ${what} again.` : `No app on this account can use your ${what} until you turn this back on.`]
       : target === "desktop"
@@ -482,7 +484,7 @@
     const box = $("devices");
     if (!devices) { box.replaceChildren(h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Reading Windows’ records…")); return; }
     box.replaceChildren(...devices.map((d) => {
-      const what = d.id === "webcam" ? "camera" : "microphone";
+      const what = deviceWord(d);
       const apps = [...d.apps].sort((a, b) => (b.inUse - a.inUse) || ((b.lastStart || 0) - (a.lastStart || 0)));
       const store = apps.filter((a) => !a.desktop);
       const desk = apps.filter((a) => a.desktop);

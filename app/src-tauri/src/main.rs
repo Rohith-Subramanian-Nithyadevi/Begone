@@ -20,6 +20,7 @@
 
 mod access;
 mod bar;
+mod icons;
 mod lean;
 mod memory;
 mod privacy;
@@ -823,6 +824,22 @@ async fn search_query(query: String, kind: search::Kind) -> Result<search::Resul
         .map_err(|e| e.to_string())
 }
 
+/// Each app's own icon for Fetch's results, drawn in the background and kept.
+#[tauri::command]
+async fn app_icons(ids: Vec<String>) -> std::collections::HashMap<String, Option<String>> {
+    let ids: Vec<String> = ids.into_iter().filter(|id| search::known_app(id)).collect();
+    let asked = ids.len();
+    let got = tauri::async_runtime::spawn_blocking(move || icons::get(ids))
+        .await
+        .unwrap_or_default();
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| {
+        let drawn = got.values().filter(|v| v.is_some()).count();
+        log_line(&format!("app icons: {drawn} of {asked} drawn"));
+    });
+    got
+}
+
 #[tauri::command]
 fn open_path(path: String) -> Result<(), String> {
     system::open_path(Path::new(&path))
@@ -1452,6 +1469,7 @@ fn main() {
             search_start,
             search_status,
             search_query,
+            app_icons,
             open_path,
             open_app,
             usb_list,

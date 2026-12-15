@@ -1327,7 +1327,7 @@ pub mod keys {
                 (VK_CONTROL, true),
             ]);
             // Leave the page time to search and take its pictures first.
-            std::thread::sleep(std::time::Duration::from_millis(6500));
+            std::thread::sleep(std::time::Duration::from_millis(8500));
             if let Some(app) = APP.get() {
                 let handle = app.clone();
                 let _ = app.run_on_main_thread(move || super::dismiss(&handle));

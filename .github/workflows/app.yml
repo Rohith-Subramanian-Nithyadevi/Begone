@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory, fetch-glass-2]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory, fetch-glass-2, fetch-icons]
   pull_request:
   workflow_dispatch:
 
@@ -107,6 +107,8 @@ jobs:
           if ($log -notmatch "ui: usb format worked") { throw "Formatting the virtual disk from the window didn't work." }
           if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
+          if ($log -notmatch "bar icons [1-9]\d* of") { throw "The Fetch bar showed no app icons." }
+          if ($log -notmatch "privacy [^\r\n]*location") { throw "The mic and camera page has no location list." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
           foreach ($want in "bar: screen picture bar-pill saved", "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }

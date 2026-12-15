@@ -296,6 +296,11 @@ window.BEGONE_DEMO_TOOLS = (() => {
       { id: "Microsoft.WindowsCamera_8wekyb3d8bbwe", name: "Windows Camera", path: null, desktop: false, allowed: true, inUse: false, lastStart: now - 30 * day, lastStop: now - 30 * day },
       { id: "C:#Users#you#AppData#Roaming#Zoom#bin#Zoom.exe", name: "Zoom", path: `${home}\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe`, desktop: true, allowed: true, inUse: false, lastStart: now - 21 * day, lastStop: now - 21 * day },
     ] },
+    { id: "location", name: "Location", allowed: true, machineBlocked: false, desktopAllowed: true, apps: [
+      { id: "Microsoft.WindowsMaps_8wekyb3d8bbwe", name: "Windows Maps", path: null, desktop: false, allowed: true, inUse: false, lastStart: now - 3 * day, lastStop: now - 3 * day },
+      { id: "Microsoft.BingWeather_8wekyb3d8bbwe", name: "Weather", path: null, desktop: false, allowed: true, inUse: false, lastStart: now - 5 * 3600, lastStop: now - 5 * 3600 },
+      { id: "C:#Program Files#Google#Chrome#Application#chrome.exe", name: "Chrome", path: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", desktop: true, allowed: true, inUse: true, lastStart: now - 300, lastStop: null },
+    ] },
   ];
 
   let disks = [
