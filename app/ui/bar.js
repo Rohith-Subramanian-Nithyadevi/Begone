@@ -51,17 +51,8 @@
   const KIND_BY_HIT = Object.fromEntries(KINDS.filter((k) => k.hit).map((k) => [k.hit, k]));
   const SHOWN_ONE_KIND = 60;
 
-  // Small white drawings for the result tiles; static markup, no user text.
-  const TILE = {
-    document: '<path d="M6 3h5l3 3v11H6z"/><path d="M11 3v3h3M8.5 10.5h3M8.5 13h3"/>',
-    folder: '<path d="M3 6.5c0-.8.6-1.5 1.4-1.5h3.3l1.5 1.6h6.4c.8 0 1.4.6 1.4 1.4v6.6c0 .8-.6 1.4-1.4 1.4H4.4c-.8 0-1.4-.6-1.4-1.4z"/>',
-    picture: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M5.5 13.5l3.5-4 2.5 3 1.5-1.5 2 2.5"/>',
-    media: '<path d="M8 6.5v7l6-3.5z"/>',
-    code: '<path d="M8 6l-4 4 4 4M12 6l4 4-4 4"/>',
-    program: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M3.5 8h13"/>',
-    archive: '<rect x="4" y="4" width="12" height="12" rx="2"/><path d="M10 4v6M9 6h2M9 8h2"/>',
-    file: '<path d="M6 3h5l3 3v11H6z"/><path d="M11 3v3h3"/>',
-  };
+  // Result tiles and file-type tiles, shared with the Fetch screen.
+  const { extOf, fileTile } = window.BegoneTypes;
 
   const st = {
     filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
@@ -295,11 +286,38 @@
     return d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   }
 
+
+  // Apps' own icons: asked for once each, kept for as long as the bar runs.
+  // Until one arrives the tile shows the app's first letter.
+  const icons = new Map();
+  const asking = new Set();
+  function iconImg(url) {
+    const img = el("img", { alt: "", draggable: "false", decoding: "async" });
+    img.src = url;
+    return img;
+  }
+  async function fetchIcons() {
+    const want = [...new Set(st.rows.filter((r) => r.app && !icons.has(r.id) && !asking.has(r.id)).map((r) => r.id))];
+    if (!want.length || !inApp) return;
+    for (const id of want) asking.add(id);
+    let got = {};
+    try { got = (await call("app_icons", { ids: want })) || {}; } catch { /* letters stay */ }
+    for (const id of want) { asking.delete(id); icons.set(id, got[id] || null); }
+    for (const t of list.querySelectorAll(".tile[data-app]")) {
+      const url = icons.get(t.dataset.app);
+      if (url && !t.classList.contains("has-icon")) { t.replaceChildren(iconImg(url)); t.classList.add("has-icon", "fresh"); }
+    }
+  }
+
   function tile(row) {
-    const t = el("span", { class: `tile t-${row.kind || "file"}`, "aria-hidden": "true" });
-    if (row.app) t.textContent = row.name.slice(0, 1).toUpperCase();
-    else t.innerHTML = `<svg viewBox="0 0 20 20">${TILE[row.kind] || TILE.file}</svg>`;
-    return t;
+    if (row.app) {
+      const url = icons.get(row.id);
+      const t = el("span", { class: `tile t-app${url ? " has-icon" : ""}`, "aria-hidden": "true", "data-app": row.id });
+      if (url) t.append(iconImg(url));
+      else t.textContent = row.name.slice(0, 1).toUpperCase();
+      return t;
+    }
+    return fileTile(row, "tile");
   }
 
   function render() {
@@ -330,6 +348,7 @@
       }
     }
     list.replaceChildren(...nodes);
+    fetchIcons();
     const s = st.status;
     const k = st.filter && KIND_BY_KEY[st.filter];
     if (!st.rows.length) {
@@ -606,8 +625,21 @@
     document.body.classList.add("typing");
     const r = await run();
     log(`bar fetch ${r ? r.hits.length + r.apps.length : 0} hits`);
-    await wait(700);
+    for (let i = 0; i < 12 && st.rows.some((x) => x.app && !icons.has(x.id)); i++) await wait(100);
+    await wait(500);
+    const apps = st.rows.filter((x) => x.app);
+    log(`bar icons ${apps.filter((x) => icons.get(x.id)).length} of ${apps.length}`);
     await call("capture", { name: "bar" }).catch(() => {});
+    await wait(500); // the picture is taken a moment after the call returns
+    q.value = "begone sample";
+    await run();
+    log(`bar types ${[...new Set(st.rows.filter((x) => !x.app && !x.dir).map((x) => extOf(x.name)))].join(" ")}`);
+    await wait(500);
+    await call("capture", { name: "bar-types" }).catch(() => {});
+    await wait(500);
+    q.value = "notepad";
+    await run();
+    await wait(300);
     await wait(300);
     await call("bar_screen", { name: "bar-desktop" }).catch(() => {});
     clearQuery();

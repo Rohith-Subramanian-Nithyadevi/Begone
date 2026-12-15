@@ -182,6 +182,6 @@
     logEvent(`bar info ${JSON.stringify(info)}`);
     await call("bar_selftest").catch((e) => logEvent(`bar selftest failed: ${e.message}`));
     // The bar takes its own pictures when it opens; give it time.
-    await wait(11000);
+    await wait(13000);
   });
 })();
