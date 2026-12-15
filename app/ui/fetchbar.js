@@ -158,6 +158,7 @@
 
   // The bar's menu asks Begone's window for a screen.
   listen("go-view", (e) => { if (e.payload) B.show(e.payload); });
+  call("take_view").then((v) => { if (v) B.show(v); }).catch(() => {});
 
   load().then((i) => {
     render();

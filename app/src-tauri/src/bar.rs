@@ -283,6 +283,7 @@ pub fn summon(app: &AppHandle, by: &str) {
     let Some(w) = window(app) else { return };
     SUMMONED.store(true, Ordering::SeqCst);
     place(&w, pop_place(app));
+    crate::lean::wake(&w);
     let _ = w.set_always_on_bottom(false);
     let _ = w.set_always_on_top(true);
     let _ = w.show();
@@ -320,6 +321,7 @@ pub fn dismiss(app: &AppHandle) {
     } else {
         let _ = w.hide();
         fit(&w, COLLAPSED);
+        crate::lean::rest(&w, false);
     }
 }
 
