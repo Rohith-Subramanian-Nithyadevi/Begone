@@ -20,6 +20,7 @@
 
 mod access;
 mod bar;
+mod lean;
 mod memory;
 mod privacy;
 mod search;
@@ -1128,10 +1129,23 @@ fn bar_shape(app: tauri::AppHandle, pieces: Vec<bar::Piece>) {
 #[tauri::command]
 fn bar_open_main(app: tauri::AppHandle, view: Option<String>) {
     bar::dismiss(&app);
-    show_main(&app);
+    let fresh = show_main(&app);
     if let Some(v) = view {
-        let _ = app.emit_to("main", "go-view", v);
+        if fresh {
+            // The page isn't listening yet; it asks for this when it starts.
+            *PENDING_VIEW.lock().unwrap() = Some(v);
+        } else {
+            let _ = app.emit_to("main", "go-view", v);
+        }
     }
+}
+
+static PENDING_VIEW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The screen the bar's menu asked for before the window's page started.
+#[tauri::command]
+fn take_view() -> Option<String> {
+    PENDING_VIEW.lock().unwrap().take()
 }
 
 #[tauri::command]
@@ -1177,12 +1191,46 @@ async fn bar_screen(app: tauri::AppHandle, name: String) {
     }
 }
 
-fn show_main(app: &tauri::AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.show();
-        let _ = w.unminimize();
-        let _ = w.set_focus();
+/// Show Begone's window. It is only made the first time it's needed, so a
+/// Begone started for the bar or the tray doesn't carry a page nobody sees.
+/// Returns true when the window was just made.
+fn show_main(app: &tauri::AppHandle) -> bool {
+    let (w, fresh) = match app.get_webview_window("main") {
+        Some(w) => (w, false),
+        None => match make_main(app) {
+            Some(w) => (w, true),
+            None => return false,
+        },
+    };
+    if !fresh {
+        lean::wake(&w);
     }
+    let _ = w.show();
+    let _ = w.unminimize();
+    let _ = w.set_focus();
+    fresh
+}
+
+fn make_main(app: &tauri::AppHandle) -> Option<tauri::WebviewWindow> {
+    let conf = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|w| w.label == "main")?;
+    let w = match tauri::WebviewWindowBuilder::from_config(app, conf).and_then(|b| b.build()) {
+        Ok(w) => w,
+        Err(e) => {
+            log_line(&format!("window: couldn't open Begone's window ({e})"));
+            return None;
+        }
+    };
+    log_line("window: made Begone's window");
+    #[cfg(windows)]
+    if std::env::var_os("BEGONE_LOG").is_some() {
+        let _ = w.with_webview(watch_webview);
+    }
+    Some(w)
 }
 
 /// The bar needs Fetch's index even when Begone has no administrator
@@ -1204,7 +1252,9 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "open" => show_main(app),
+            "open" => {
+                show_main(app);
+            }
             "fetch" => {
                 start_index_for_bar();
                 bar::summon(app, "tray");
@@ -1296,15 +1346,6 @@ fn main() {
             if system::elevated() && std::env::var_os("BEGONE_AUTOSCAN").is_none() {
                 search::start(search_roots(), false, start_menu_apps);
             }
-            #[cfg(windows)]
-            if std::env::var_os("BEGONE_LOG").is_some() {
-                use tauri::Manager;
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.with_webview(watch_webview);
-                }
-            }
-            #[cfg(not(windows))]
-            let _ = app;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1315,14 +1356,26 @@ fn main() {
                     // and the bar's menu can quit.
                     api.prevent_close();
                     let _ = window.hide();
+                    if let Some(w) = window.app_handle().get_webview_window("main") {
+                        lean::rest(&w, true);
+                    }
                 }
                 ("bar", WindowEvent::Focused(false)) => bar::on_blur(window.app_handle()),
                 ("bar", WindowEvent::Moved(_)) => bar::on_moved(window.app_handle()),
                 _ => {}
             }
         })
-        .on_page_load(|_, payload| {
+        .on_page_load(|webview, payload| {
             log_line(&format!("page {:?}: {}", payload.event(), payload.url()));
+            // A window that loaded out of sight rests until it's shown.
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Finished) {
+                use tauri::Manager;
+                if let Some(w) = webview.app_handle().get_webview_window(webview.label()) {
+                    if !w.is_visible().unwrap_or(true) {
+                        lean::rest(&w, w.label() == "main");
+                    }
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             log_event,
@@ -1374,6 +1427,7 @@ fn main() {
             bar_fit,
             bar_shape,
             bar_open_main,
+            take_view,
             bar_selftest,
             bar_screen,
             quit,

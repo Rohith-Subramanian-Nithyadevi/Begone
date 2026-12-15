@@ -79,6 +79,91 @@ struct Journal {
     next: i64,
 }
 
+/// File table record number -> entry. Record numbers count up through the
+/// drive's file table, so a flat list takes a fraction of a map's memory;
+/// the rare number past its end goes in a small map.
+#[derive(Default)]
+struct Records {
+    flat: Vec<u32>,
+    rest: HashMap<u64, u32>,
+}
+
+const FLAT_MAX: u64 = 1 << 27;
+const NONE: u32 = u32::MAX;
+
+impl Records {
+    /// The record's slot in the table; the top 16 bits are a reuse count.
+    fn slot(r: u64) -> u64 {
+        r & 0x0000_FFFF_FFFF_FFFF
+    }
+
+    fn insert(&mut self, r: u64, i: u32) {
+        let s = Self::slot(r);
+        if s < FLAT_MAX {
+            let s = s as usize;
+            if s >= self.flat.len() {
+                self.flat.resize(s + 1, NONE);
+            }
+            self.flat[s] = i;
+        } else {
+            self.rest.insert(s, i);
+        }
+    }
+
+    fn get(&self, r: &u64) -> Option<&u32> {
+        let s = Self::slot(*r);
+        if s < FLAT_MAX {
+            self.flat.get(s as usize).filter(|i| **i != NONE)
+        } else {
+            self.rest.get(&s)
+        }
+    }
+
+    fn remove(&mut self, r: &u64) -> Option<u32> {
+        let s = Self::slot(*r);
+        if s < FLAT_MAX {
+            let slot = self.flat.get_mut(s as usize)?;
+            let i = std::mem::replace(slot, NONE);
+            (i != NONE).then_some(i)
+        } else {
+            self.rest.remove(&s)
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u64, u32)> + '_ {
+        self.flat
+            .iter()
+            .enumerate()
+            .filter(|(_, i)| **i != NONE)
+            .map(|(s, i)| (s as u64, *i))
+            .chain(self.rest.iter().map(|(s, i)| (*s, *i)))
+    }
+
+    fn len(&self) -> usize {
+        self.flat.iter().filter(|i| **i != NONE).count() + self.rest.len()
+    }
+
+    fn bytes(&self) -> usize {
+        self.flat.capacity() * 4 + self.rest.capacity() * 16
+    }
+
+    fn shrink(&mut self) {
+        self.flat.shrink_to_fit();
+        self.rest.shrink_to_fit();
+    }
+}
+
+impl std::ops::Index<&u64> for Records {
+    type Output = u32;
+    fn index(&self, r: &u64) -> &u32 {
+        self.get(r).expect("no entry for that record")
+    }
+}
+
+/// Set on `Entry::low` when the lower-case name is the name itself, so it's
+/// stored once.
+const IN_NAMES: u32 = 1 << 31;
+
 pub struct Volume {
     /// `C:\`
     root: String,
@@ -86,7 +171,7 @@ pub struct Volume {
     lower: String,
     entries: Vec<Entry>,
     /// File table record number -> entry (fast way only).
-    by_record: HashMap<u64, u32>,
+    by_record: Records,
     journal: Option<Journal>,
     method: Method,
     /// (folder, lower-case name) -> entry, built when a folder-listed drive
@@ -125,7 +210,7 @@ impl Volume {
             names: String::new(),
             lower: String::new(),
             entries: Vec::new(),
-            by_record: HashMap::new(),
+            by_record: Records::default(),
             journal: None,
             method,
             keys: None,
@@ -141,7 +226,7 @@ impl Volume {
     fn push(&mut self, parent: u32, name: &str, flags: u8) -> u32 {
         let (name_at, name_len) = self.store(name);
         let low = name.to_lowercase();
-        let (low_at, low_len) = self.store_lower(&low);
+        let (low_at, low_len) = self.store_low(&low, name_at, name_len);
         self.entries.push(Entry {
             parent,
             name: name_at,
@@ -164,17 +249,31 @@ impl Volume {
         (at, s.len() as u16)
     }
 
-    fn store_lower(&mut self, s: &str) -> (u32, u16) {
-        let s = clip(s);
+    /// Store a lower-case name, unless it's the same as the name just
+    /// stored at `name_at`.
+    fn store_low(&mut self, low: &str, name_at: u32, name_len: u16) -> (u32, u16) {
+        let low = clip(low);
+        let name = &self.names[name_at as usize..name_at as usize + name_len as usize];
+        if low == name && name_at < IN_NAMES {
+            return (name_at | IN_NAMES, name_len);
+        }
         let at = self.lower.len() as u32;
-        self.lower.push_str(s);
-        (at, s.len() as u16)
+        self.lower.push_str(low);
+        (at, low.len() as u16)
+    }
+
+    /// Give back memory the lists grew into but don't use.
+    fn compact(&mut self) {
+        self.names.shrink_to_fit();
+        self.lower.shrink_to_fit();
+        self.entries.shrink_to_fit();
+        self.by_record.shrink();
     }
 
     fn rename(&mut self, i: u32, parent: u32, name: &str) {
         self.forget_key(i);
         let (name_at, name_len) = self.store(name);
-        let (low_at, low_len) = self.store_lower(&name.to_lowercase());
+        let (low_at, low_len) = self.store_low(&name.to_lowercase(), name_at, name_len);
         let noise = self.inherits_noise(parent, &name.to_lowercase());
         let e = &mut self.entries[i as usize];
         e.parent = parent;
@@ -242,7 +341,12 @@ impl Volume {
     }
 
     fn low(&self, e: &Entry) -> &str {
-        &self.lower[e.low as usize..e.low as usize + e.low_len as usize]
+        let (buf, at) = if e.low & IN_NAMES != 0 {
+            (&self.names, e.low & !IN_NAMES)
+        } else {
+            (&self.lower, e.low)
+        };
+        &buf[at as usize..at as usize + e.low_len as usize]
     }
 
     /// Full path of entry `i`, or `None` if it no longer reaches the root.
@@ -532,6 +636,10 @@ fn settle(started: Instant, restored: bool) {
             s.error = Some("Begone couldn't read any drive to search.".into());
         }
     });
+    crate::log_line(&format!(
+        "search: index holds {} MB for {files} files",
+        memory_bytes() / 1_048_576
+    ));
     refresh_live();
 }
 
@@ -672,6 +780,8 @@ pub fn walk_volume(root: &str) -> Volume {
     v.serial = volume_serial(root);
     let items = walk(Path::new(root));
     flatten(&mut v, 0, items);
+    v.compact();
+    crate::lean::trim();
     v
 }
 
@@ -1194,7 +1304,7 @@ pub fn memory_bytes() -> u64 {
             (v.names.capacity()
                 + v.lower.capacity()
                 + v.entries.capacity() * std::mem::size_of::<Entry>()
-                + v.by_record.capacity() * 16
+                + v.by_record.bytes()
                 + v.keys.as_ref().map_or(0, |k| k.capacity() * 16)) as u64
         })
         .sum()
@@ -1285,9 +1395,9 @@ mod saved {
         put64(&mut b, v.names.len() as u64);
         b.extend_from_slice(v.names.as_bytes());
         put32(&mut b, v.by_record.len() as u32);
-        for (r, i) in &v.by_record {
-            put64(&mut b, *r);
-            put32(&mut b, *i);
+        for (r, i) in v.by_record.iter() {
+            put64(&mut b, r);
+            put32(&mut b, i);
         }
         b
     }
@@ -1340,7 +1450,7 @@ mod saved {
         if records > b.len() / 12 {
             return None;
         }
-        let mut by_record = HashMap::with_capacity(records);
+        let mut by_record = Records::default();
         for _ in 0..records {
             let (r, i) = (c.u64()?, c.u32()?);
             if i as usize >= count {
@@ -1353,7 +1463,6 @@ mod saved {
         v.lower.clear();
         v.names = names;
         v.entries.reserve(count);
-        v.lower.reserve(v.names.len());
         for (parent, name, name_len, flags) in raw {
             // The sentinel for "no parent" points one past the end.
             if parent as usize > count {
@@ -1364,18 +1473,24 @@ mod saved {
                 .get(name as usize..name as usize + name_len as usize)?;
             let low = text.to_lowercase();
             let low = clip(&low);
-            let at = v.lower.len() as u32;
-            v.lower.push_str(low);
+            let (at, low_len) = if low == text && name < IN_NAMES {
+                (name | IN_NAMES, name_len)
+            } else {
+                let at = v.lower.len() as u32;
+                v.lower.push_str(low);
+                (at, low.len() as u16)
+            };
             v.entries.push(Entry {
                 parent,
                 name,
                 low: at,
                 name_len,
-                low_len: low.len() as u16,
+                low_len,
                 flags,
             });
         }
         v.by_record = by_record;
+        v.compact();
         v.journal = has_journal.then_some(Journal { id, next });
         v.built_at = built_at;
         v.serial = serial;
@@ -1655,7 +1770,7 @@ pub fn set_apps(v: Vec<App>) {
 mod ntfs {
     //! Reading the NTFS file table and change journal. Read-only.
     use super::{Change, Journal, Method, Volume, DIR, HIDDEN};
-    use std::collections::HashMap;
+    use crate::search::Records;
     use windows::core::HSTRING;
     use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, HANDLE};
     use windows::Win32::Storage::FileSystem::{
@@ -1880,7 +1995,7 @@ mod ntfs {
         // metadata) point at an index that never reaches the root and are
         // never shown.
         let missing = v.entries.len() as u32;
-        let by_record: &HashMap<u64, u32> = &v.by_record;
+        let by_record: &Records = &v.by_record;
         let resolved: Vec<u32> = parents
             .iter()
             .map(|p| *by_record.get(p).unwrap_or(&missing))
@@ -1896,6 +2011,8 @@ mod ntfs {
             id: j.id,
             next: j.next,
         });
+        v.compact();
+        crate::lean::trim();
         Ok(v)
     }
 
