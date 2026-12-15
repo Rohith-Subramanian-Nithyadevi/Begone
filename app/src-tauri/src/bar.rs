@@ -910,20 +910,12 @@ fn no_frame(w: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
         use windows::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-            DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
-            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         };
         let size = |n: usize| n as u32;
         // SAFETY: each value lives for the call and its size is passed along.
         unsafe {
-            let policy = DWMNCRP_DISABLED;
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_NCRENDERING_POLICY,
-                &policy as *const _ as _,
-                size(std::mem::size_of_val(&policy)),
-            );
             let border = DWMWA_COLOR_NONE;
             let _ = DwmSetWindowAttribute(
                 hwnd,
