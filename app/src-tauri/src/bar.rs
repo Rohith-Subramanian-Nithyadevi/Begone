@@ -333,7 +333,13 @@ fn rest(w: &WebviewWindow, p: &Prefs) {
     }
 }
 
+/// CI only: keep the bar up while Begone's window is put away for a picture.
+pub static HOLD: AtomicBool = AtomicBool::new(false);
+
 pub fn on_blur(app: &AppHandle) {
+    if HOLD.load(Ordering::SeqCst) {
+        return;
+    }
     if SUMMONED.load(Ordering::SeqCst) {
         dismiss(app);
     } else if let Some(w) = app.get_webview_window("bar") {
@@ -758,5 +764,85 @@ pub fn screen_picture(app: &AppHandle, name: &str) {
     match crate::system::screen_bmp(rect, &path) {
         Ok(()) => crate::log_line(&format!("bar: screen picture {name} saved")),
         Err(e) => crate::log_line(&format!("bar: screen picture failed: {e}")),
+    }
+}
+
+// ------------------------------------------------------------------ shape
+
+/// One rounded piece of the bar, in the page's own pixels: the pill, and the
+/// results below or above it.
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Piece {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub r: f64,
+}
+
+/// The region Windows draws for the window, in physical pixels: each piece
+/// grown by one pixel, so the page's own soft edge stays inside it. Windows
+/// keeps nothing outside, so no box shows around the pill on any wallpaper.
+pub fn region(pieces: &[Piece], scale: f64) -> Vec<(i32, i32, i32, i32, i32)> {
+    pieces
+        .iter()
+        .filter(|p| p.w > 0.0 && p.h > 0.0)
+        .map(|p| {
+            let left = (p.x * scale).floor() as i32 - 1;
+            let top = (p.y * scale).floor() as i32 - 1;
+            let right = ((p.x + p.w) * scale).ceil() as i32 + 1;
+            let bottom = ((p.y + p.h) * scale).ceil() as i32 + 1;
+            let round = ((p.r * 2.0 * scale).round() as i32 + 2).min(bottom - top);
+            (left, top, right, bottom, round)
+        })
+        .collect()
+}
+
+/// Cut the window to the bar's shape.
+pub fn shape(w: &WebviewWindow, pieces: &[Piece]) {
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let rects = region(pieces, scale);
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, RGN_OR,
+        };
+        // SAFETY: the regions are made and combined here; SetWindowRgn takes
+        // ownership of the combined one, and the others are deleted.
+        unsafe {
+            let all = CreateRoundRectRgn(0, 0, 0, 0, 0, 0);
+            for (l, t, r, b, round) in rects {
+                let one = CreateRoundRectRgn(l, t, r + 1, b + 1, round, round);
+                CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
+                let _ = DeleteObject(HGDIOBJ(one.0));
+            }
+            if SetWindowRgn(hwnd, Some(all), true) == 0 {
+                let _ = DeleteObject(HGDIOBJ(all.0));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = rects;
+}
+
+#[cfg(test)]
+mod shape_tests {
+    use super::*;
+
+    #[test]
+    fn the_region_hugs_the_pill_with_a_pixel_to_spare() {
+        let pill = Piece {
+            x: 16.0,
+            y: 14.0,
+            w: 648.0,
+            h: 56.0,
+            r: 28.0,
+        };
+        let r = region(&[pill], 1.5);
+        assert_eq!(r, vec![(23, 20, 997, 106, 86)]);
+        // Fully round ends: the corner is never taller than the piece.
+        let r = region(&[Piece { r: 999.0, ..pill }], 1.0);
+        assert_eq!(r[0].4, r[0].3 - r[0].1);
+        assert!(region(&[Piece { w: 0.0, ..pill }], 1.0).is_empty());
     }
 }

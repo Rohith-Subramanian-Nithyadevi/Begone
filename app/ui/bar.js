@@ -71,7 +71,28 @@
       const up = await call("bar_fit", { height });
       $("shell").classList.toggle("up", Boolean(up) && open);
     } catch { /* window sizing is best-effort */ }
+    shape();
   }
+
+  // ---------- shape: Windows draws only the pill and the results, nothing
+  // of the rectangle around them.
+
+  let lastShape = "";
+  function piece(node) {
+    const r = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
+    return { x: node.offsetLeft, y: node.offsetTop, w: node.offsetWidth, h: node.offsetHeight, r: Math.min(r, node.offsetHeight / 2) };
+  }
+  function shape() {
+    if (!inApp) return;
+    const pieces = [piece($("pill"))];
+    if (!drop.hidden) pieces.push(piece(drop));
+    const key = JSON.stringify(pieces);
+    if (key === lastShape) return;
+    lastShape = key;
+    call("bar_shape", { pieces }).catch(() => { lastShape = ""; });
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => shape()).observe($("shell"));
+  window.addEventListener("resize", () => shape());
 
   function showDrop(on) {
     drop.hidden = !on;
@@ -227,6 +248,8 @@
     document.body.classList.add("pop");
     q.focus();
     q.select();
+    // The window comes back at the pill's size; give the results their room again.
+    fit();
     refresh();
     if (st.shot === false && st.info && st.info.autoscan) await autoscan(e.payload);
   });
@@ -262,6 +285,13 @@
     await call("capture", { name: "bar" }).catch(() => {});
     await wait(1200);
     await call("bar_screen", { name: "bar-desktop" }).catch(() => {});
+    // The Copilot key test comes next; once it has, the empty pill alone.
+    await wait(3500);
+    q.value = "";
+    document.body.classList.remove("typing");
+    showDrop(false);
+    await wait(700);
+    await call("bar_screen", { name: "bar-pill" }).catch(() => {});
     await wait(600);
     log("bar shots done");
   }

@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass]
   pull_request:
   workflow_dispatch:
 
@@ -105,7 +105,7 @@ jobs:
           if ($log -notmatch "bar: opened by") { throw "The Fetch bar never opened." }
           if ($log -notmatch "bar fetch [1-9]\d* hits") { throw "The Fetch bar found nothing for notepad." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
-          foreach ($want in "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
+          foreach ($want in "bar: screen picture bar-pill saved", "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }
           }
 
