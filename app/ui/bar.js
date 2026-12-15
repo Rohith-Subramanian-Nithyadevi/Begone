@@ -32,7 +32,7 @@
       ].filter((h) => kind === "all" || KIND_BY_KEY[kind].hit === h.kind);
       return { query, total: hits.length, micros: 2100, apps: kind === "all" ? [{ name: "Notepad", id: "notepad" }, { name: "Notepad++", id: "npp" }] : [], hits };
     },
-    bar_fit: () => false,
+    bar_fit: () => ({ up: false, room: 600 }),
   };
 
   // The kinds, in the order the results show them: apps first, then documents.
@@ -66,7 +66,7 @@
   const st = {
     filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
     info: null, status: null, menu: false, shot: false,
-    win: { x: 0, y: 0 }, zoom: 1, backdrop: null, mode: "hidden", opens: 0,
+    win: { x: 0, y: 0 }, zoom: 1, room: 600, backdrop: null, mode: "hidden", opens: 0,
   };
 
   const shell = $("shell");
@@ -142,12 +142,28 @@
 
   // ---------- size: the window grows to fit what the bar shows
 
-  async function fit() {
+  // The list gets shorter when the screen has less room than the bar wants.
+  const LIST_MOST = 392;
+  function fitList(room) {
+    list.style.maxHeight = "";
+    const other = shell.offsetHeight - list.offsetHeight;
+    const cap = Math.max(120, Math.floor(room - other));
+    if (cap < LIST_MOST) list.style.maxHeight = `${cap}px`;
+  }
+
+  async function fit(again) {
     const open = !body.hidden;
+    if (open) fitList(st.room);
     const height = open ? Math.ceil(shell.offsetHeight) : 96;
     try {
-      const up = await call("bar_fit", { height });
-      document.body.classList.toggle("up", Boolean(up) && open);
+      const r = await call("bar_fit", { height });
+      if (r) {
+        document.body.classList.toggle("up", Boolean(r.up) && open);
+        const room = r.room || 600;
+        const changed = Math.abs(room - st.room) > 1;
+        st.room = room;
+        if (open && !again && (changed || height > room + 1)) return fit(true);
+      }
     } catch { /* window sizing is best-effort */ }
     shape();
     paintGlass();
