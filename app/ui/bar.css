@@ -16,8 +16,8 @@
   --muted: #949db0;
   --accent: #7f97ff;
   --accent-hi: #b3c1ff;
-  --tint: rgba(16, 20, 28, 0.74);
-  --tint-hi: rgba(18, 22, 31, 0.82);
+  --tint: rgba(16, 20, 28, 0.8);
+  --tint-hi: rgba(18, 22, 31, 0.87);
   --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
 }
