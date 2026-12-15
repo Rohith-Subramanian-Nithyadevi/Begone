@@ -575,7 +575,8 @@
     try { st.status = await call("search_status"); } catch { /* fine */ }
   }
 
-  // CI only: search once, then take pictures of the bar and of the screen.
+  // CI only: search once, then take pictures of the bar and of the screen,
+  // all while this first opening lasts.
   async function autoscan(by) {
     st.shot = true;
     log(`bar summoned by ${by}`);
@@ -590,15 +591,7 @@
     log(`bar fetch ${r ? r.hits.length + r.apps.length : 0} hits`);
     await wait(700);
     await call("capture", { name: "bar" }).catch(() => {});
-    // The key test puts the bar away and brings it back with the Copilot key.
-    const opens = st.opens;
-    for (let i = 0; i < 45 && st.opens <= opens; i++) await wait(100);
-    if (st.opens <= opens) { call("bar_show").catch(() => {}); await wait(900); }
-    await wait(500);
-    q.value = "notepad";
-    document.body.classList.add("typing");
-    await run();
-    await wait(700);
+    await wait(300);
     await call("bar_screen", { name: "bar-desktop" }).catch(() => {});
     clearQuery();
     showBody(false);
