@@ -1111,10 +1111,8 @@ fn bar_dismiss(app: tauri::AppHandle) {
 /// The bar's page asks for room for its results. Returns true when they
 /// open above the bar.
 #[tauri::command]
-fn bar_fit(app: tauri::AppHandle, height: f64) -> bool {
-    app.get_webview_window("bar")
-        .map(|w| bar::fit(&w, height))
-        .unwrap_or(false)
+fn bar_fit(app: tauri::AppHandle, height: f64) -> Option<bar::Fit> {
+    app.get_webview_window("bar").map(|w| bar::fit(&w, height))
 }
 
 /// The bar's page finished fading the bar out, so the window can go.

@@ -739,10 +739,23 @@ pub fn set_zoom(w: &WebviewWindow, to: f64) -> f64 {
 /// Size the window to what the bar shows (`height` in the page's pixels).
 /// Results open below the bar, or above it when the bar sits near the
 /// bottom of the screen. Returns true when they open above.
-pub fn fit(w: &WebviewWindow, height: f64) -> bool {
+/// How the window was fitted: whether the results open above the pill, and
+/// how tall the bar may be there, in the page's own pixels.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct Fit {
+    pub up: bool,
+    pub room: f64,
+}
+
+/// Sizes the window to the page's height. The results open below the pill
+/// when they fit there, above it when they fit there instead, and otherwise
+/// on the roomier side, cut to the screen, so no part of the bar is ever off
+/// the screen.
+pub fn fit(w: &WebviewWindow, height: f64) -> Fit {
     let z = zoom();
     let low = collapsed();
-    let height = (height * z).clamp(low, 600.0 * z);
+    let most = 600.0 * z;
+    let mut height = (height * z).clamp(low, most);
     let s = w.scale_factor().unwrap_or(1.0);
     let wide = w
         .outer_size()
@@ -751,22 +764,30 @@ pub fn fit(w: &WebviewWindow, height: f64) -> bool {
     let anchor = *ANCHOR.lock().unwrap();
     let Some((x, y)) = anchor else {
         let _ = w.set_size(LogicalSize::new(wide, height));
-        return false;
+        return Fit {
+            up: false,
+            room: most / z,
+        };
     };
     let expanded = height > low + 1.0;
-    let mut up = false;
+    let (mut below, mut above) = (most, most);
+    if let Ok(Some(m)) = w.current_monitor() {
+        let s = m.scale_factor();
+        let top = m.position().y as f64 / s;
+        let bottom = top + m.size().height as f64 / s;
+        below = bottom - 8.0 - y;
+        above = y + low - top - 8.0;
+    }
+    let up = expanded && height > below && (height <= above || above > below);
+    let room = (if up { above } else { below }).clamp(low, most);
     if expanded {
-        if let Ok(Some(m)) = w.current_monitor() {
-            let s = m.scale_factor();
-            let bottom = (m.position().y as f64 + m.size().height as f64) / s;
-            up = y + height > bottom - 48.0;
-        }
+        height = height.min(room);
     }
     EXPANDED.store(expanded, Ordering::SeqCst);
     let top = if up { y + low - height } else { y };
     let _ = w.set_size(LogicalSize::new(wide, height));
     let _ = w.set_position(LogicalPosition::new(x, top));
-    up
+    Fit { up, room: room / z }
 }
 
 // ------------------------------------------------------------------ glass
