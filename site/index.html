@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Begone: see where your Windows drive's space goes, and why it can go</title>
+  <meta name="description" content="Begone is a Windows app that shows where every gigabyte on your drive goes, explains in plain words why a folder can go, and moves nothing it can't put back.">
+  <meta name="theme-color" content="#050608">
+  <meta property="og:title" content="Begone">
+  <meta property="og:description" content="A Windows storage cleaner that knows why something can go.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="brand" href="#" aria-label="Begone home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#3653d6"/>
+          <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
+        </svg>
+        <span>Begone</span>
+      </a>
+      <nav class="top-nav" aria-label="Sections">
+        <a href="#decides">How it decides</a>
+        <a href="#fetch">Fetch</a>
+        <a href="#screens">The app</a>
+        <a href="#safety">Safety</a>
+      </nav>
+      <a class="top-cta" href="#get">Get Begone</a>
+    </div>
+  </header>
+
+  <main id="main">
+
+    <!-- Hero: the drive, split the way Begone splits it -->
+    <section class="hero">
+      <div class="wrap">
+        <h1 class="hero-title">Every gigabyte,<br>with a reason.</h1>
+        <p class="hero-lede">Begone shows where the space on your Windows drive goes, tells you in plain words why a folder can go, and never moves anything it can’t put back.</p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#get">Get Begone</a>
+          <a class="btn btn-quiet" href="#decides">See how it decides</a>
+        </div>
+
+        <figure class="drive" aria-labelledby="drive-cap">
+          <div class="drive-head">
+            <p class="drive-name">Windows (C:): <strong>412 GB used of 476 GB</strong></p>
+            <p class="drive-free">64 GB free</p>
+          </div>
+          <div class="drive-bar" role="img" aria-label="Example drive: Windows and system 58 GB, apps and app data 141 GB, games 96 GB, your files 71 GB, memory and sleep files 17 GB, Recycle Bin 9 GB, other folders 20 GB, 64 GB free.">
+            <span class="seg" style="--w:12.2%;--c:var(--g-system);--i:0"></span>
+            <span class="seg" style="--w:29.6%;--c:var(--g-apps);--i:1"></span>
+            <span class="seg" style="--w:20.2%;--c:var(--g-games);--i:2"></span>
+            <span class="seg" style="--w:14.9%;--c:var(--g-files);--i:3"></span>
+            <span class="seg" style="--w:3.6%;--c:var(--g-memory);--i:4"></span>
+            <span class="seg" style="--w:1.9%;--c:var(--g-recycle);--i:5"></span>
+            <span class="seg" style="--w:4.2%;--c:var(--g-other);--i:6"></span>
+          </div>
+          <ul class="legend">
+            <li style="--c:var(--g-system)">Windows and system <b>58 GB</b></li>
+            <li style="--c:var(--g-apps)">Apps and app data <b>141 GB</b></li>
+            <li style="--c:var(--g-games)">Games <b>96 GB</b></li>
+            <li style="--c:var(--g-files)">Your files <b>71 GB</b></li>
+            <li style="--c:var(--g-memory)">Memory and sleep files <b>17 GB</b></li>
+            <li style="--c:var(--g-recycle)">Recycle Bin <b>9 GB</b></li>
+            <li style="--c:var(--g-other)">Other folders <b>20 GB</b></li>
+          </ul>
+
+          <div class="finding">
+            <div class="finding-row">
+              <span class="kind" style="--c:var(--leftover)">Leftover</span>
+              <span class="finding-size">2.3 GB</span>
+            </div>
+            <p class="finding-path">C:\Users\you\AppData\Local\OldGame</p>
+            <p class="reason">No installed app matches “OldGame”. Nothing inside has changed in 1 year 4 months. 2.3 GB in 412 files.</p>
+            <div class="finding-foot">
+              <span class="sure">How sure Begone is <span class="meter"><span style="--v:85%"></span></span> 85%</span>
+              <span class="fake-btn">Remove</span>
+            </div>
+          </div>
+          <figcaption id="drive-cap">An example drive and one finding, the way the app shows them.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- How it decides -->
+    <section class="section" id="decides">
+      <div class="wrap two">
+        <div class="two-lead">
+          <h2>Other cleaners clear a fixed list. Begone reads the evidence.</h2>
+          <p>A folder in AppData doesn’t say who made it. Begone works it out from what Windows already records about your apps, then writes the reason down so you can check it.</p>
+        </div>
+        <dl class="evidence">
+          <div>
+            <dt>Which apps are installed?</dt>
+            <dd>Windows’ Uninstall records, Steam, Epic, GOG and Ubisoft libraries, and Microsoft Store packages, merged so each app counts once.</dd>
+          </div>
+          <div>
+            <dt>When did you last use each one?</dt>
+            <dd>Explorer’s launch history, Windows Prefetch, Windows activity records and Steam’s last-played date.</dd>
+          </div>
+          <div>
+            <dt>Who owns this folder?</dt>
+            <dd>Prefetch shows which program touched which folder. Install paths, names, executables and publisher folders cover the rest.</dd>
+          </div>
+          <div>
+            <dt>Is it a cache?</dt>
+            <dd>Folder names, file types, machine-made file names, and whether the folder came back after it was removed.</dd>
+          </div>
+          <div>
+            <dt>Is it safe?</dt>
+            <dd>Every finding carries a plain reason, how sure Begone is, and warnings for game saves, portable apps and near misses.</dd>
+          </div>
+        </dl>
+      </div>
+
+      <div class="wrap kinds">
+        <p class="kinds-lead">What it finds</p>
+        <ul class="kind-list">
+          <li><span class="kind" style="--c:var(--leftover)">Leftovers</span> from apps you uninstalled</li>
+          <li><span class="kind" style="--c:var(--cache)">Caches</span> an app rebuilds when it needs to</li>
+          <li><span class="kind" style="--c:var(--logs)">Logs and crash reports</span></li>
+          <li><span class="kind" style="--c:var(--temp)">Temporary files</span></li>
+          <li><span class="kind" style="--c:var(--unused)">Apps you haven’t opened</span> in months</li>
+          <li><span class="kind" style="--c:var(--g-system)">Windows clean-up</span> including old update files</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Undo -->
+    <section class="section undo">
+      <div class="wrap">
+        <h2>Nothing is deleted until you say so twice.</h2>
+        <ol class="flow">
+          <li>
+            <h3>Remove</h3>
+            <p>You pick an item. Begone moves it to its holding area, exactly as it was.</p>
+          </li>
+          <li>
+            <h3>Holding area</h3>
+            <p>Everything you removed waits here. Put any of it back with one click.</p>
+          </li>
+          <li>
+            <h3>Delete for good</h3>
+            <p>Only now does the space come back, and only after you confirm.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- Fetch -->
+    <section class="section fetch" id="fetch">
+      <div class="wrap two two-flip">
+        <div class="two-lead">
+          <h2>Fetch: any file or app, as you type.</h2>
+          <p>Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd>, or the Copilot key on newer keyboards, and a glass bar opens over whatever you’re doing. Results come back in milliseconds, and you can narrow them to folders, documents, pictures, programs or code.</p>
+          <p class="note">With administrator rights Fetch reads the drive’s own file table, and keeps its list fresh as files change. Without them it walks your folders and watches for changes.</p>
+        </div>
+        <div class="desk" aria-hidden="true">
+          <div class="glass-bar">
+            <svg class="orb" viewBox="0 0 32 32">
+              <defs>
+                <linearGradient id="orb" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#aebdff"/>
+                  <stop offset="1" stop-color="#5b74ef"/>
+                </linearGradient>
+              </defs>
+              <rect width="32" height="32" rx="16" fill="url(#orb)"/>
+              <ellipse cx="16" cy="9" rx="10" ry="5" fill="#fff" opacity="0.22"/>
+              <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+              <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
+            </svg>
+            <span class="typed">invoice<span class="caret"></span></span>
+            <span class="keycap">Ctrl Alt Space</span>
+          </div>
+          <div class="glass-drop">
+            <p class="group">Documents</p>
+            <p class="hit"><em><b>invoice</b>_march.pdf</em> <span>Downloads</span></p>
+            <p class="hit"><em><b>Invoice</b> template.docx</em> <span>Documents\Work</span></p>
+            <p class="group">Folders</p>
+            <p class="hit"><em><b>Invoices</b> 2026</em> <span>D:\Accounts</span></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screens -->
+    <section class="section" id="screens">
+      <div class="wrap">
+        <h2>More of your PC, in one place.</h2>
+        <p class="section-lede">Begone grew past storage. Each screen explains what it shows, and every change it makes can be undone from Settings.</p>
+
+        <div class="screens">
+          <div class="tabs" role="tablist" aria-label="Screens of the app">
+            <button role="tab" id="t-overview" aria-controls="p-screen" aria-selected="true" data-src="assets/screens/overview.jpg" data-alt="Overview screen: a bar of the C: drive split into Windows, apps, your files and other folders, then what you could clean up." data-say="Where every gigabyte on a drive goes, what you could clean up, and the biggest folders.">Overview</button>
+            <button role="tab" id="t-fetch" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/fetch.jpg" data-alt="Fetch screen: a search for notepad listing 45 results found in 34.7 milliseconds." data-say="Search every file and app on your drives. Filter by folders, documents, pictures, music and video, programs or code.">Fetch</button>
+            <button role="tab" id="t-memory" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/memory.jpg" data-alt="Memory screen: RAM split into open apps, background and Windows, with one background app flagged." data-say="What each app holds in memory, refreshed every two seconds. Apps that sit in the background without you using them get flagged, and busy ones can be slowed with Efficiency mode.">Memory</button>
+            <button role="tab" id="t-startup" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/startup.jpg" data-alt="Startup screen: items in Windows' Startup settings, and scheduled tasks and services that aren't listed there." data-say="Everything that starts when you sign in, including scheduled tasks and services that Windows’ own Startup list leaves out.">Startup</button>
+            <button role="tab" id="t-mic" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/mic-camera.jpg" data-alt="Mic and camera screen: switches for microphone and camera access per app." data-say="Which apps have used your microphone or camera, from Windows’ own records. Turn access off for one app or for everything.">Mic and camera</button>
+            <button role="tab" id="t-usb" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/pen-drives.jpg" data-alt="Pen drives screen: a repair dialog that asks you to type ERASE before wiping the drive." data-say="Format a USB stick or memory card, or repair one Windows can’t open. You type ERASE before anything is wiped.">Pen drives</button>
+            <button role="tab" id="t-settings" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/settings.jpg" data-alt="Settings screen: Begone's own data with Clear buttons, and the list of changes Begone made." data-say="See and clear what Begone keeps for itself, and undo any change it made: apps ended, startup items and mic or camera access.">Settings</button>
+          </div>
+          <div class="screen" id="p-screen" role="tabpanel" aria-labelledby="t-overview">
+            <div class="frame">
+              <img id="screen-img" src="assets/screens/overview.jpg" width="1028" height="749" alt="Overview screen: a bar of the C: drive split into Windows, apps, your files and other folders, then what you could clean up." loading="lazy" decoding="async">
+            </div>
+            <p class="screen-say" id="screen-say">Where every gigabyte on a drive goes, what you could clean up, and the biggest folders.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Safety -->
+    <section class="section" id="safety">
+      <div class="wrap two">
+        <div class="two-lead">
+          <h2>Rules the code keeps, not promises.</h2>
+          <p>Begone is careful by design. These checks run on every move, whatever the screen.</p>
+        </div>
+        <ul class="rules">
+          <li>Scanning only reads. It never changes a file, setting or registry value.</li>
+          <li>Only items inside the folders you scanned can be moved. Never a link, and never the scanned folder itself.</li>
+          <li>Windows, Microsoft, driver and installer folders are never suggested.</li>
+          <li>Moving to another drive copies first, checks every byte, then removes the original.</li>
+          <li>Putting something back never overwrites a file that’s there now.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Get it -->
+    <section class="section get" id="get">
+      <div class="wrap get-in">
+        <svg class="mark mark-big" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#3653d6"/>
+          <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
+        </svg>
+        <h2>The Windows download is coming soon.</h2>
+        <p>Begone is in early development and not public yet. It’s a few megabytes, built in Rust on Windows’ own web view.</p>
+        <p class="soon" role="note">Download coming soon</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <p>Begone is early software. Read each finding’s reason before you remove it.</p>
+      <p>Screenshots are from a test PC.</p>
+    </div>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>
