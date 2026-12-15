@@ -130,6 +130,7 @@ crates/begone-core   analysis engine (owner matching, cache model, reasons, quar
 crates/begone-cli    the begone command and the Windows collectors
 app/                 the desktop app (Tauri), see app/README.md
 docs/                architecture notes
+site/                the landing page (static, deployed on Vercel), see site/README.md
 ```
 
 ## License
