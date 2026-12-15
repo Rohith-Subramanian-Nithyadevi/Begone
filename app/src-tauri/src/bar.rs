@@ -15,9 +15,16 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow};
 
-/// The window is a bit larger than the bar, so the bar's shadow fits.
-pub const WIDTH: f64 = 680.0;
-pub const COLLAPSED: f64 = 84.0;
+/// The window's height with only the bar showing, in the page's pixels:
+/// the pill plus room above and below for its shadow.
+pub const COLLAPSED: f64 = 96.0;
+/// The window's width until it's resized; the bar fills it, less its shadow.
+pub const DEFAULT_WIDTH: f64 = 800.0;
+pub const MIN_WIDTH: f64 = 480.0;
+pub const MAX_WIDTH: f64 = 1280.0;
+/// How far the bar's size can be turned down and up (the page's zoom).
+pub const MIN_ZOOM: f64 = 0.8;
+pub const MAX_ZOOM: f64 = 1.4;
 pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +41,10 @@ pub struct Prefs {
     /// Where the bar was left, in logical pixels.
     pub x: Option<f64>,
     pub y: Option<f64>,
+    /// The bar's width in logical pixels, when it was resized.
+    pub width: Option<f64>,
+    /// The bar's size, as a zoom on the page (1 is normal).
+    pub zoom: Option<f64>,
     /// The first-run welcome was seen.
     pub welcomed: bool,
 }
@@ -47,6 +58,8 @@ impl Default for Prefs {
             copilot_key: false,
             x: None,
             y: None,
+            width: None,
+            zoom: None,
             welcomed: false,
         }
     }
@@ -137,10 +150,7 @@ pub fn start(app: &AppHandle) {
     let _ = apply_shortcut(app, p.shortcut.as_deref());
     keys::set_copilot(app, p.copilot_key);
     if p.on_desktop {
-        if let Some(w) = window(app) {
-            let _ = w.show();
-            rest(&w, &p);
-        }
+        go(app, Target::Rest);
     } else if p.copilot_key || p.shortcut.is_some() {
         // Made now, hidden, so the key brings it up at once.
         let _ = window(app);
@@ -155,6 +165,8 @@ pub fn set(app: &AppHandle, next: Prefs, start_with: bool) -> Result<Info, Strin
     // Position and the welcome flag aren't the settings screen's to change.
     next.x = before.x;
     next.y = before.y;
+    next.width = before.width;
+    next.zoom = before.zoom;
     next.welcomed = next.welcomed || before.welcomed;
 
     if next.shortcut != before.shortcut {
@@ -167,17 +179,17 @@ pub fn set(app: &AppHandle, next: Prefs, start_with: bool) -> Result<Info, Strin
         set_start_with_windows(start_with)?;
     }
     store(&next);
-    if next.on_desktop != before.on_desktop || next.on_top != before.on_top {
-        if next.on_desktop || next.on_top {
-            if let Some(w) = window(app) {
-                let _ = w.show();
-                rest(&w, &next);
-            }
-        } else if let Some(w) = app.get_webview_window("bar") {
-            if !SUMMONED.load(Ordering::SeqCst) {
-                let _ = w.hide();
-            }
-        }
+    if (next.on_desktop != before.on_desktop || next.on_top != before.on_top)
+        && !SUMMONED.load(Ordering::SeqCst)
+    {
+        go(
+            app,
+            if next.on_desktop || next.on_top {
+                Target::Rest
+            } else {
+                Target::Hidden
+            },
+        );
     }
     crate::log_line(&format!(
         "bar: settings desktop={} top={} shortcut={:?} copilot={} startup={}",
@@ -194,12 +206,30 @@ pub fn mark_welcomed() {
 
 // ------------------------------------------------------------------ window
 
+/// The bar's width, in logical pixels.
+pub fn width() -> f64 {
+    prefs()
+        .width
+        .unwrap_or(DEFAULT_WIDTH)
+        .clamp(MIN_WIDTH, MAX_WIDTH)
+}
+
+/// The bar's size, as the page's zoom.
+pub fn zoom() -> f64 {
+    prefs().zoom.unwrap_or(1.0).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+/// The window's height with only the bar showing, in logical pixels.
+fn collapsed() -> f64 {
+    COLLAPSED * zoom()
+}
+
 fn default_place(app: &AppHandle) -> (f64, f64) {
     if let Ok(Some(m)) = app.primary_monitor() {
         let s = m.scale_factor();
         let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
         let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
-        return (mx + (mw - WIDTH) / 2.0, my + mh * 0.2);
+        return (mx + (mw - width()) / 2.0, my + mh * 0.2);
     }
     (300.0, 160.0)
 }
@@ -213,7 +243,7 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     *ANCHOR.lock().unwrap() = Some((x, y));
     let built = tauri::WebviewWindowBuilder::new(app, "bar", WebviewUrl::App("bar.html".into()))
         .title("Fetch")
-        .inner_size(WIDTH, COLLAPSED)
+        .inner_size(width(), collapsed())
         .position(x, y)
         .decorations(false)
         .transparent(true)
@@ -226,7 +256,12 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
         .focused(false)
         .build();
     match built {
-        Ok(w) => Some(w),
+        Ok(w) => {
+            if (zoom() - 1.0).abs() > 0.001 {
+                let _ = w.set_zoom(zoom());
+            }
+            Some(w)
+        }
         Err(e) => {
             crate::log_line(&format!("bar: couldn't open its window: {e}"));
             None
@@ -266,7 +301,7 @@ fn pop_place(app: &AppHandle) -> (f64, f64) {
         let s = m.scale_factor();
         let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
         let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
-        return (mx + (mw - WIDTH) / 2.0, my + mh * 0.24);
+        return (mx + (mw - width()) / 2.0, my + mh * 0.24);
     }
     (300.0, 200.0)
 }
@@ -274,31 +309,265 @@ fn pop_place(app: &AppHandle) -> (f64, f64) {
 fn place(w: &WebviewWindow, at: (f64, f64)) {
     *ANCHOR.lock().unwrap() = Some(at);
     EXPANDED.store(false, Ordering::SeqCst);
-    let _ = w.set_size(LogicalSize::new(WIDTH, COLLAPSED));
+    let _ = w.set_size(LogicalSize::new(width(), collapsed()));
     let _ = w.set_position(LogicalPosition::new(at.0, at.1));
+}
+
+// ------------------------------------------------------------------ motion
+//
+// Opening and closing are one motion each, led by the page. To close, the
+// page fades the bar out and says when it's done; only then is the window
+// hidden, so the next open never starts from an old picture of the bar. To
+// open, the window is placed while hidden, a blurred picture of what's
+// behind it is handed to the page, and the window is shown once the page is
+// ready, so the bar fades in once and in one piece. If the page doesn't
+// answer in time, Begone carries on without it.
+
+/// Where the bar is going.
+#[derive(Debug, Clone)]
+enum Target {
+    /// Up in the middle of the screen, with the cursor in it.
+    Pop(String),
+    /// Back on the desktop (or kept on top), where it was left.
+    Rest,
+    /// Out of sight.
+    Hidden,
+}
+
+#[derive(Debug, Clone)]
+enum Stage {
+    /// Waiting for the page to fade the bar out.
+    Out(Target),
+    /// Waiting for the page to be ready to fade the bar in.
+    In { focus: bool, by: Option<String> },
+}
+
+struct Step {
+    gen: u64,
+    stage: Stage,
+}
+
+static STEP: Mutex<Option<Step>> = Mutex::new(None);
+static GEN: AtomicU64 = AtomicU64::new(0);
+/// "pop", "rest" or "hidden": what the bar is doing now.
+static MODE: Mutex<&'static str> = Mutex::new("hidden");
+static BACKDROP: Mutex<Option<Backdrop>> = Mutex::new(None);
+
+/// A blurred stand-in for what's behind the bar: a small picture of the
+/// screen the bar is on, and where that screen is, in logical pixels.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Backdrop {
+    pub url: String,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    /// The screen is mostly light, so the bar uses dark text.
+    pub light: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Arrive {
+    gen: u64,
+    mode: &'static str,
+    by: Option<String>,
+    backdrop: Option<Backdrop>,
+    x: f64,
+    y: f64,
+}
+
+/// What the page asks for when it starts, in case it missed an arrival.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub shown: bool,
+    pub mode: &'static str,
+    pub backdrop: Option<Backdrop>,
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+}
+
+fn logical_pos(w: &WebviewWindow) -> (f64, f64) {
+    let s = w.scale_factor().unwrap_or(1.0);
+    w.outer_position()
+        .map(|p| (p.x as f64 / s, p.y as f64 / s))
+        .unwrap_or((0.0, 0.0))
+}
+
+pub fn state(app: &AppHandle) -> State {
+    let w = app.get_webview_window("bar");
+    let (x, y) = w.as_ref().map(logical_pos).unwrap_or((0.0, 0.0));
+    State {
+        shown: w.is_some_and(|w| w.is_visible().unwrap_or(false)),
+        mode: *MODE.lock().unwrap(),
+        backdrop: BACKDROP.lock().unwrap().clone(),
+        x,
+        y,
+        zoom: zoom(),
+    }
+}
+
+fn is_current(gen: u64) -> bool {
+    STEP.lock().unwrap().as_ref().is_some_and(|s| s.gen == gen)
+}
+
+/// Run `step_done` for this step later, in case the page never answers.
+fn later(app: &AppHandle, gen: u64, ms: u64) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(ms));
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            step_done(&handle, gen, true);
+        });
+    });
+}
+
+/// Move the bar to where it's going, fading out first if it's showing.
+fn go(app: &AppHandle, target: Target) {
+    let Some(w) = window(app) else { return };
+    let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    if w.is_visible().unwrap_or(false) {
+        *STEP.lock().unwrap() = Some(Step {
+            gen,
+            stage: Stage::Out(target),
+        });
+        let _ = app.emit_to("bar", "bar-out", gen);
+        later(app, gen, 450);
+    } else {
+        *STEP.lock().unwrap() = None;
+        arrive(app, &w, gen, target, false);
+    }
+}
+
+/// The page finished its part of a step, or took too long. Returns true
+/// when the step was still the current one.
+pub fn step_done(app: &AppHandle, gen: u64, late: bool) -> bool {
+    let step = {
+        let mut g = STEP.lock().unwrap();
+        if g.as_ref().is_some_and(|s| s.gen == gen) {
+            g.take()
+        } else {
+            None
+        }
+    };
+    let Some(step) = step else { return false };
+    let Some(w) = app.get_webview_window("bar") else {
+        return false;
+    };
+    if late {
+        crate::log_line("bar: the page was slow, so Begone went on without it");
+    }
+    match step.stage {
+        Stage::Out(target) => {
+            let _ = w.hide();
+            arrive(app, &w, gen, target, true);
+        }
+        Stage::In { focus, by } => {
+            let _ = w.show();
+            if focus {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+            let mode = *MODE.lock().unwrap();
+            let _ = app.emit_to("bar", "bar-shown", mode);
+            if let Some(by) = by {
+                crate::log_line(&format!("bar: opened by {by}"));
+            }
+        }
+    }
+    true
+}
+
+/// The window is hidden: put it where it's going, and get the page ready.
+fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hidden: bool) {
+    match target {
+        Target::Hidden => {
+            *MODE.lock().unwrap() = "hidden";
+            fit(w, COLLAPSED);
+            crate::lean::rest(w, false);
+        }
+        Target::Pop(by) => {
+            *MODE.lock().unwrap() = "pop";
+            place(w, pop_place(app));
+            crate::lean::wake(w);
+            let _ = w.set_always_on_bottom(false);
+            let _ = w.set_always_on_top(true);
+            prepare(app, w, gen, "pop", Some(by), just_hidden);
+        }
+        Target::Rest => {
+            *MODE.lock().unwrap() = "rest";
+            place(w, desk_place(app));
+            crate::lean::wake(w);
+            rest(w, &prefs());
+            prepare(app, w, gen, "rest", None, just_hidden);
+        }
+    }
+}
+
+/// Take the picture behind the bar (away from the main thread), hand it to
+/// the page, and wait for the page to say it's ready.
+fn prepare(
+    app: &AppHandle,
+    w: &WebviewWindow,
+    gen: u64,
+    mode: &'static str,
+    by: Option<String>,
+    just_hidden: bool,
+) {
+    *STEP.lock().unwrap() = Some(Step {
+        gen,
+        stage: Stage::In {
+            focus: mode == "pop",
+            by: by.clone(),
+        },
+    });
+    let app = app.clone();
+    let w = w.clone();
+    std::thread::spawn(move || {
+        if just_hidden {
+            // Let Windows draw the screen without the bar before the picture.
+            std::thread::sleep(std::time::Duration::from_millis(60));
+        }
+        let backdrop = backdrop(&w, false);
+        if backdrop.is_some() {
+            *BACKDROP.lock().unwrap() = backdrop.clone();
+        }
+        if !is_current(gen) {
+            return;
+        }
+        let (x, y) = logical_pos(&w);
+        let _ = app.emit_to(
+            "bar",
+            "bar-in",
+            Arrive {
+                gen,
+                mode,
+                by,
+                backdrop,
+                x,
+                y,
+            },
+        );
+        later(&app, gen, 700);
+    });
 }
 
 /// Bring the bar up in the middle of the screen and put the cursor in it.
 pub fn summon(app: &AppHandle, by: &str) {
-    let Some(w) = window(app) else { return };
     SUMMONED.store(true, Ordering::SeqCst);
-    place(&w, pop_place(app));
-    crate::lean::wake(&w);
-    let _ = w.set_always_on_bottom(false);
-    let _ = w.set_always_on_top(true);
-    let _ = w.show();
-    let _ = w.unminimize();
-    let _ = w.set_focus();
-    let _ = app.emit_to("bar", "bar-summon", by.to_string());
-    crate::log_line(&format!("bar: opened by {by}"));
+    go(app, Target::Pop(by.to_string()));
 }
 
-/// Open the bar, or put it away if it's already in front.
+/// Open the bar, or put it away if it's already in front or on its way.
 pub fn toggle(app: &AppHandle, by: &str) {
     if let Some(w) = app.get_webview_window("bar") {
+        let opening = STEP.lock().unwrap().is_some();
         if SUMMONED.load(Ordering::SeqCst)
-            && w.is_visible().unwrap_or(false)
-            && w.is_focused().unwrap_or(false)
+            && (opening || (w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false)))
         {
             dismiss(app);
             return;
@@ -309,20 +578,16 @@ pub fn toggle(app: &AppHandle, by: &str) {
 
 /// Put the bar back: on the desktop, on top, or out of sight.
 pub fn dismiss(app: &AppHandle) {
-    let Some(w) = app.get_webview_window("bar") else {
-        return;
-    };
     SUMMONED.store(false, Ordering::SeqCst);
     let p = prefs();
-    let _ = app.emit_to("bar", "bar-rest", ());
-    if p.on_desktop || p.on_top {
-        place(&w, desk_place(app));
-        rest(&w, &p);
-    } else {
-        let _ = w.hide();
-        fit(&w, COLLAPSED);
-        crate::lean::rest(&w, false);
-    }
+    go(
+        app,
+        if p.on_desktop || p.on_top {
+            Target::Rest
+        } else {
+            Target::Hidden
+        },
+    );
 }
 
 fn rest(w: &WebviewWindow, p: &Prefs) {
@@ -343,7 +608,9 @@ pub fn on_blur(app: &AppHandle) {
         return;
     }
     if SUMMONED.load(Ordering::SeqCst) {
-        dismiss(app);
+        if STEP.lock().unwrap().is_none() {
+            dismiss(app);
+        }
     } else if let Some(w) = app.get_webview_window("bar") {
         // Clicked away from a resting bar: fold its results away.
         let _ = app.emit_to("bar", "bar-rest", ());
@@ -351,42 +618,142 @@ pub fn on_blur(app: &AppHandle) {
     }
 }
 
-/// The bar was dragged: remember where, a moment after it stops.
+/// The bar moved: tell the page (so its glass lines up with the screen),
+/// and remember where a resting bar was left, a moment after it stops.
 pub fn on_moved(app: &AppHandle) {
-    // Only the resting bar's place is kept; the pop-up always centres.
-    if EXPANDED.load(Ordering::SeqCst) || SUMMONED.load(Ordering::SeqCst) {
-        return;
-    }
     let Some(w) = app.get_webview_window("bar") else {
         return;
     };
-    let Ok(pos) = w.outer_position() else { return };
-    let s = w.scale_factor().unwrap_or(1.0);
-    let (x, y) = (pos.x as f64 / s, pos.y as f64 / s);
+    let (x, y) = logical_pos(&w);
+    let _ = app.emit_to("bar", "bar-moved", (x, y));
+    // Only the resting bar's place is kept; the pop-up always centres.
+    if EXPANDED.load(Ordering::SeqCst)
+        || SUMMONED.load(Ordering::SeqCst)
+        || STEP.lock().unwrap().is_some()
+    {
+        return;
+    }
     *ANCHOR.lock().unwrap() = Some((x, y));
     let gen = SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(700));
-        if SAVE_GEN.load(Ordering::SeqCst) == gen {
-            let mut p = prefs();
-            p.x = Some(x);
-            p.y = Some(y);
-            store(&p);
+        if SAVE_GEN.load(Ordering::SeqCst) != gen {
+            return;
+        }
+        let mut p = prefs();
+        p.x = Some(x);
+        p.y = Some(y);
+        store(&p);
+        // Dragged onto another screen: picture that one instead.
+        let off = BACKDROP.lock().unwrap().as_ref().is_none_or(|b| {
+            let cx = x + width() / 2.0;
+            cx < b.x || cx > b.x + b.w || y < b.y || y > b.y + b.h
+        });
+        if off && *MODE.lock().unwrap() == "rest" {
+            if let Some(w) = app.get_webview_window("bar") {
+                if let Some(b) = backdrop(&w, true) {
+                    *BACKDROP.lock().unwrap() = Some(b.clone());
+                    let _ = app.emit_to("bar", "bar-backdrop", b);
+                }
+            }
         }
     });
 }
 
-/// Size the window to what the bar shows. Results open below the bar, or
-/// above it when the bar sits near the bottom of the screen. Returns true
-/// when they open above.
+/// Make the bar wider or narrower, from its right edge or its left one.
+/// Returns the width it got.
+pub fn resize(w: &WebviewWindow, to: f64, from_left: bool) -> f64 {
+    let to = to.clamp(MIN_WIDTH, MAX_WIDTH);
+    let s = w.scale_factor().unwrap_or(1.0);
+    let (x, top) = logical_pos(w);
+    let (old, height) = w
+        .outer_size()
+        .map(|z| (z.width as f64 / s, z.height as f64 / s))
+        .unwrap_or((width(), collapsed()));
+    let nx = if from_left { x + old - to } else { x };
+    if let Some(a) = ANCHOR.lock().unwrap().as_mut() {
+        a.0 = nx;
+    }
+    let _ = w.set_size(LogicalSize::new(to, height));
+    if from_left {
+        let _ = w.set_position(LogicalPosition::new(nx, top));
+    }
+    let gen = SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    let resting = !SUMMONED.load(Ordering::SeqCst);
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if SAVE_GEN.load(Ordering::SeqCst) == gen {
+            let mut p = prefs();
+            p.width = Some(to);
+            if resting && from_left {
+                p.x = Some(nx);
+            }
+            store(&p);
+        }
+    });
+    to
+}
+
+/// Where an edge drag started: the pointer's x (physical), the bar's width
+/// then (logical), and which edge.
+static EDGE: Mutex<Option<(f64, f64, bool)>> = Mutex::new(None);
+
+/// An edge of the bar was grabbed.
+pub fn edge_start(app: &AppHandle, w: &WebviewWindow, from_left: bool) {
+    let s = w.scale_factor().unwrap_or(1.0);
+    let wide = w
+        .outer_size()
+        .map(|z| z.width as f64 / s)
+        .unwrap_or_else(|_| width());
+    let cx = app.cursor_position().map(|p| p.x).unwrap_or(0.0);
+    *EDGE.lock().unwrap() = Some((cx, wide, from_left));
+}
+
+/// The grabbed edge moved: follow the pointer. Returns the width it got.
+pub fn edge_move(app: &AppHandle, w: &WebviewWindow) -> f64 {
+    let Some((sx, start, left)) = *EDGE.lock().unwrap() else {
+        return width();
+    };
+    let Ok(c) = app.cursor_position() else {
+        return start;
+    };
+    let d = (c.x - sx) / w.scale_factor().unwrap_or(1.0);
+    resize(w, if left { start - d } else { start + d }, left)
+}
+
+/// Make the whole bar bigger or smaller. Returns the size it got.
+pub fn set_zoom(w: &WebviewWindow, to: f64) -> f64 {
+    let to = (to.clamp(MIN_ZOOM, MAX_ZOOM) * 20.0).round() / 20.0;
+    let mut p = prefs();
+    p.zoom = Some(to);
+    store(&p);
+    let _ = w.set_zoom(to);
+    if !EXPANDED.load(Ordering::SeqCst) {
+        let _ = w.set_size(LogicalSize::new(width(), collapsed()));
+    }
+    crate::log_line(&format!("bar: size set to {:.0}%", to * 100.0));
+    to
+}
+
+/// Size the window to what the bar shows (`height` in the page's pixels).
+/// Results open below the bar, or above it when the bar sits near the
+/// bottom of the screen. Returns true when they open above.
 pub fn fit(w: &WebviewWindow, height: f64) -> bool {
-    let height = height.clamp(COLLAPSED, 560.0);
+    let z = zoom();
+    let low = collapsed();
+    let height = (height * z).clamp(low, 600.0 * z);
+    let s = w.scale_factor().unwrap_or(1.0);
+    let wide = w
+        .outer_size()
+        .map(|z| z.width as f64 / s)
+        .unwrap_or_else(|_| width());
     let anchor = *ANCHOR.lock().unwrap();
     let Some((x, y)) = anchor else {
-        let _ = w.set_size(LogicalSize::new(WIDTH, height));
+        let _ = w.set_size(LogicalSize::new(wide, height));
         return false;
     };
-    let expanded = height > COLLAPSED + 1.0;
+    let expanded = height > low + 1.0;
     let mut up = false;
     if expanded {
         if let Ok(Some(m)) = w.current_monitor() {
@@ -396,10 +763,150 @@ pub fn fit(w: &WebviewWindow, height: f64) -> bool {
         }
     }
     EXPANDED.store(expanded, Ordering::SeqCst);
-    let top = if up { y + COLLAPSED - height } else { y };
-    let _ = w.set_size(LogicalSize::new(WIDTH, height));
+    let top = if up { y + low - height } else { y };
+    let _ = w.set_size(LogicalSize::new(wide, height));
     let _ = w.set_position(LogicalPosition::new(x, top));
     up
+}
+
+// ------------------------------------------------------------------ glass
+
+/// A small, blurred-to-be picture of the screen the bar is on. When the bar
+/// is showing, it's left out of the picture for the moment it's taken.
+pub fn backdrop(w: &WebviewWindow, showing: bool) -> Option<Backdrop> {
+    let m = w.current_monitor().ok().flatten()?;
+    let s = m.scale_factor();
+    let rect = (
+        m.position().x,
+        m.position().y,
+        m.size().width as i32,
+        m.size().height as i32,
+    );
+    if showing {
+        leave_out_of_pictures(w, true);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    let read = crate::system::screen_pixels(rect);
+    if showing {
+        leave_out_of_pictures(w, false);
+    }
+    let ((x, y, cw, ch), pixels) = match read {
+        Ok(r) => r,
+        Err(e) => {
+            crate::log_line(&format!("bar: couldn't picture the screen behind it: {e}"));
+            return None;
+        }
+    };
+    let (dw, dh, small, light) = shrink(cw, ch, &pixels, 360);
+    let bmp = crate::system::bmp_bytes(dw, dh, 3, &small);
+    Some(Backdrop {
+        url: format!("data:image/bmp;base64,{}", base64(&bmp)),
+        x: x as f64 / s,
+        y: y as f64 / s,
+        w: cw as f64 / s,
+        h: ch as f64 / s,
+        light,
+    })
+}
+
+/// Average BGRA pixels down to about `target` pixels wide, as BGR. Also
+/// says whether the picture is mostly light.
+pub fn shrink(w: i32, h: i32, pixels: &[u8], target: i32) -> (i32, i32, Vec<u8>, bool) {
+    let step = (w / target.max(1)).max(1);
+    let (dw, dh) = ((w / step).max(1), (h / step).max(1));
+    let mut out = Vec::with_capacity((dw * dh * 3) as usize);
+    let mut lum = 0f64;
+    for dy in 0..dh {
+        for dx in 0..dw {
+            let (mut b, mut g, mut r, mut n) = (0u32, 0u32, 0u32, 0u32);
+            for yy in dy * step..((dy + 1) * step).min(h) {
+                let row = (yy * w) as usize * 4;
+                for xx in dx * step..((dx + 1) * step).min(w) {
+                    let i = row + xx as usize * 4;
+                    b += pixels[i] as u32;
+                    g += pixels[i + 1] as u32;
+                    r += pixels[i + 2] as u32;
+                    n += 1;
+                }
+            }
+            let n = n.max(1);
+            let (b, g, r) = (b / n, g / n, r / n);
+            lum += 0.0722 * b as f64 + 0.7152 * g as f64 + 0.2126 * r as f64;
+            out.extend_from_slice(&[b as u8, g as u8, r as u8]);
+        }
+    }
+    let light = lum / (dw * dh) as f64 > 150.0;
+    (dw, dh, out, light)
+}
+
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16
+            | (*c.get(1).unwrap_or(&0) as u32) << 8
+            | *c.get(2).unwrap_or(&0) as u32;
+        out.push(ABC[(n >> 18) as usize & 63] as char);
+        out.push(ABC[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 {
+            ABC[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            ABC[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Keep the bar out of screen pictures (only while Begone takes its own).
+fn leave_out_of_pictures(w: &WebviewWindow, on: bool) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+        };
+        // SAFETY: plain call on the bar's own window.
+        let _ = unsafe {
+            SetWindowDisplayAffinity(hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE })
+        };
+    }
+    #[cfg(not(windows))]
+    let _ = (w, on);
+}
+
+#[cfg(test)]
+mod glass_tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_the_standard() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn shrinking_averages_and_reads_light() {
+        // 4x2 white-and-black picture shrunk to 2 wide: each pixel averages
+        // a white and a black one.
+        let mut px = Vec::new();
+        for i in 0..8 {
+            let v = if i % 2 == 0 { 255 } else { 0 };
+            px.extend_from_slice(&[v, v, v, 255]);
+        }
+        let (w, h, out, light) = shrink(4, 2, &px, 2);
+        assert_eq!((w, h), (2, 1));
+        assert_eq!(out, vec![127, 127, 127, 127, 127, 127]);
+        assert!(!light);
+        let white = vec![255u8; 4 * 4 * 4];
+        assert!(shrink(4, 4, &white, 2).3);
+    }
 }
 
 // ------------------------------------------------------------------ shortcut
@@ -802,7 +1309,8 @@ pub fn region(pieces: &[Piece], scale: f64) -> Vec<(i32, i32, i32, i32, i32)> {
 
 /// Cut the window to the bar's shape.
 pub fn shape(w: &WebviewWindow, pieces: &[Piece]) {
-    let scale = w.scale_factor().unwrap_or(1.0);
+    // The page's pixels are zoomed when the bar's size is turned up or down.
+    let scale = w.scale_factor().unwrap_or(1.0) * zoom();
     let rects = region(pieces, scale);
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
