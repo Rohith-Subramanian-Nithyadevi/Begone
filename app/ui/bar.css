@@ -1,25 +1,57 @@
-/* Fetch bar: the pill that rests on the desktop, or pops up over everything.
+/* Fetch bar: a frosted glass pill with four round buttons beside it, that
+ * rests on the desktop or pops up over everything. Typing turns the pill into
+ * a panel of results, grouped by kind, with chips to look in one kind only.
  *
- * The window is cut to the pill and the results (see shape() in bar.js), so
- * nothing of a rectangle shows around them. Windows gives this kind of window
- * no real backdrop blur, so the liquid glass is built from light: a deep
- * translucent tint, a rim that catches light at the top left and bottom right,
- * a soft sheen across the top and a cool glow underneath. Shadows outside the
- * pill would be cut off by the window's shape, so the depth is all inside it.
- * The tint stays dark enough for white text on a white wallpaper.
+ * Windows gives this kind of window no blur of its own, so Begone hands the
+ * page a small picture of the screen behind the bar. Each piece of glass
+ * shows that picture, blurred and lined up with the screen (see paintGlass()
+ * in bar.js), under a thin tint and a bright rim. The window is cut to the
+ * pieces and their shadows (see shape()), so nothing of a box shows.
  */
 
 :root {
-  color-scheme: dark;
-  --ink: #f4f6fb;
-  --ink-2: #c9d0dc;
-  --muted: #949db0;
-  --accent: #7f97ff;
-  --accent-hi: #b3c1ff;
-  --tint: rgba(16, 20, 28, 0.8);
-  --tint-hi: rgba(18, 22, 31, 0.87);
   --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --accent: #4f68e8;
+  --accent-ink: #ffffff;
+}
+
+/* On a light screen: dark text on milky glass. */
+body.light {
+  color-scheme: light;
+  --ink: #16181d;
+  --ink-2: rgba(22, 24, 29, 0.58);
+  --ink-3: rgba(22, 24, 29, 0.38);
+  --tint: rgba(255, 255, 255, 0.46);
+  --tint-solid: rgba(246, 247, 250, 0.94);
+  --rim: rgba(255, 255, 255, 0.62);
+  --hi: rgba(255, 255, 255, 0.9);
+  --line: rgba(22, 24, 29, 0.09);
+  --chip: rgba(255, 255, 255, 0.52);
+  --chip-rim: rgba(255, 255, 255, 0.7);
+  --sel: rgba(79, 104, 232, 0.15);
+  --tag: rgba(79, 104, 232, 0.14);
+  --tag-ink: #3a52cf;
+  --shadow: 0 12px 30px -14px rgba(16, 20, 40, 0.42), 0 1px 3px rgba(16, 20, 40, 0.14);
+}
+
+/* On a dark screen: light text on smoky glass. */
+body.dark {
+  color-scheme: dark;
+  --ink: #f4f5f8;
+  --ink-2: rgba(244, 245, 248, 0.62);
+  --ink-3: rgba(244, 245, 248, 0.4);
+  --tint: rgba(34, 37, 46, 0.4);
+  --tint-solid: rgba(30, 33, 41, 0.94);
+  --rim: rgba(255, 255, 255, 0.16);
+  --hi: rgba(255, 255, 255, 0.24);
+  --line: rgba(255, 255, 255, 0.1);
+  --chip: rgba(255, 255, 255, 0.1);
+  --chip-rim: rgba(255, 255, 255, 0.14);
+  --sel: rgba(132, 152, 255, 0.24);
+  --tag: rgba(132, 152, 255, 0.22);
+  --tag-ink: #c3ceff;
+  --shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.3);
 }
 
 * { box-sizing: border-box; }
@@ -35,97 +67,78 @@ html, body {
   user-select: none;
 }
 
+/* The window holds the bar with room around it for the shadows:
+ * 12 px above, 28 px below and 18 px at the sides. */
 .shell {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px;
+  position: relative;
+  padding: 12px 18px 28px;
 }
-.shell.up { flex-direction: column-reverse; }
 
-/* ---------------------------------------------------------------- the pill */
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
 
-.pill {
+/* ---------------------------------------------------------------- glass */
+
+.glass {
   position: relative;
   isolation: isolate;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 56px;
-  padding: 0 10px 0 12px;
-  border-radius: 999px;
-  background:
-    radial-gradient(70% 150% at 14% -40%, rgba(255, 255, 255, 0.2), transparent 60%),
-    radial-gradient(60% 130% at 92% 150%, rgba(140, 162, 255, 0.16), transparent 62%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01) 48%, rgba(255, 255, 255, 0.04)),
-    var(--tint);
-  box-shadow:
-    inset 0 1px 1px rgba(255, 255, 255, 0.16),
-    inset 0 -10px 18px -12px rgba(170, 186, 255, 0.22),
-    inset 0 10px 22px -16px rgba(0, 0, 0, 0.5);
-  cursor: grab;
-  transition: background 180ms ease;
+  overflow: hidden;
+  box-shadow: var(--shadow);
 }
-.pill:active { cursor: grabbing; }
 
-/* The rim: brightest where light would catch a curved glass edge. */
-.pill::before {
+/* The blurred picture of the screen behind. It reaches well past the
+ * piece, so the blur never fades at the piece's edges. */
+.frost {
+  position: absolute;
+  inset: -90px;
+  z-index: -2;
+  background-repeat: no-repeat;
+  filter: blur(22px) saturate(1.7);
+  pointer-events: none;
+}
+
+/* The tint over it, the rim around it, and a bright line along the top. */
+.glass::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  padding: 1px;
   border-radius: inherit;
-  background: linear-gradient(125deg,
-    rgba(255, 255, 255, 0.55),
-    rgba(255, 255, 255, 0.1) 26%,
-    rgba(255, 255, 255, 0.04) 55%,
-    rgba(255, 255, 255, 0.12) 78%,
-    rgba(255, 255, 255, 0.34));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  pointer-events: none;
-  transition: background 180ms ease;
-}
-
-/* The sheen: a thin band of light just under the top edge. */
-.pill::after {
-  content: "";
-  position: absolute;
-  left: 22px;
-  right: 22px;
-  top: 1px;
-  height: 46%;
-  z-index: -1;
-  border-radius: 999px 999px 40% 40% / 999px 999px 100% 100%;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13), rgba(255, 255, 255, 0));
+  background: var(--tint);
+  box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--hi);
   pointer-events: none;
 }
+body.no-frost .glass::after { background: var(--tint-solid); }
+body.no-frost .frost { display: none; }
 
-/* Awake: the rim takes on the accent so it's clear where typing goes. */
-body.awake .pill {
-  background:
-    radial-gradient(70% 150% at 14% -40%, rgba(255, 255, 255, 0.22), transparent 60%),
-    radial-gradient(60% 130% at 92% 150%, rgba(140, 162, 255, 0.22), transparent 62%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.015) 48%, rgba(255, 255, 255, 0.05)),
-    var(--tint-hi);
-}
-body.awake .pill::before {
-  background: linear-gradient(125deg,
-    rgba(196, 208, 255, 0.85),
-    rgba(150, 168, 255, 0.28) 28%,
-    rgba(255, 255, 255, 0.05) 55%,
-    rgba(150, 168, 255, 0.2) 78%,
-    rgba(196, 208, 255, 0.6));
+/* ---------------------------------------------------------------- the card */
+
+.card {
+  flex: 1;
+  min-width: 0;
+  border-radius: 28px;
+  display: flex;
+  flex-direction: column;
 }
 
-.mark {
+.query {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 56px;
+  padding: 0 14px 0 20px;
+  cursor: grab;
+}
+.query:active { cursor: grabbing; }
+
+.lens {
   flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  filter: drop-shadow(0 2px 8px rgba(127, 151, 255, 0.4));
+  width: 20px;
+  height: 20px;
+  color: var(--ink-2);
 }
 
 #q {
@@ -133,180 +146,232 @@ body.awake .pill::before {
   min-width: 0;
   height: 100%;
   border: 0;
-  outline: 0;
+  outline: none;
   background: transparent;
   color: var(--ink);
-  font: 400 18px/1 var(--display);
-  letter-spacing: 0.005em;
-  caret-color: var(--accent-hi);
+  font: 400 21px/1 var(--display);
+  letter-spacing: -0.01em;
+  caret-color: var(--accent);
   user-select: text;
 }
-#q::placeholder { color: var(--muted); }
+#q::placeholder { color: var(--ink-3); }
 
-.keys {
+.tag {
   flex: none;
-  display: flex;
-  align-items: center;
-  padding: 5px 11px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.06);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  color: var(--ink-2);
-  font-size: 12px;
-  letter-spacing: 0.01em;
-}
-.keys:empty { display: none; }
-.keys kbd { font: inherit; }
-.keys kbd + kbd::before { content: "+"; margin: 0 5px; color: var(--muted); }
-body.typing .keys { display: none; }
-
-.more {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
+  height: 26px;
+  padding: 0 10px 0 11px;
   border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--muted);
+  border-radius: 13px;
+  background: var(--tag);
+  color: var(--tag-ink);
+  font: 600 12.5px/26px var(--ui);
   cursor: pointer;
 }
-.more svg { width: 16px; height: 16px; fill: currentColor; }
-.more:hover, .more[aria-expanded="true"] { background: rgba(255, 255, 255, 0.08); color: var(--ink); }
-.more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tag::after { content: "  ×"; white-space: pre; opacity: 0.7; }
+.tag[hidden] { display: none; }
+
+.keys { display: flex; gap: 4px; flex: none; transition: opacity 120ms ease; }
+.keys kbd {
+  font: 500 11px/1 var(--ui);
+  color: var(--ink-3);
+  padding: 4px 6px;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+body.typing .keys { opacity: 0; }
+
+/* ---------------------------------------------------------------- the dock */
+
+.dock { display: flex; gap: 10px; flex: none; }
+
+.orb {
+  width: 56px;
+  height: 56px;
+  border: 0;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+  background: transparent;
+  cursor: pointer;
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.orb svg { width: 20px; height: 20px; fill: currentColor; }
+.orb:hover { transform: translateY(-1px); }
+.orb:active { transform: scale(0.96); }
+.orb[aria-pressed="true"]::after { background: var(--sel); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.orb:focus-visible, .chip:focus-visible, .tag:focus-visible, .menu button:focus-visible, .foot button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 /* ---------------------------------------------------------------- results */
 
-.drop {
-  max-height: 440px;
-  overflow: hidden auto;
-  padding: 6px;
-  border-radius: 22px;
-  background:
-    radial-gradient(80% 60% at 12% -10%, rgba(255, 255, 255, 0.1), transparent 60%),
-    radial-gradient(70% 50% at 95% 110%, rgba(140, 162, 255, 0.1), transparent 60%),
-    rgba(15, 19, 27, 0.93);
-  box-shadow:
-    inset 0 0 0 1px rgba(255, 255, 255, 0.09),
-    inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
-}
-.drop[hidden] { display: none; }
+body.open .dock { display: none; }
+body.open .card { border-radius: 24px; }
 
-.results { list-style: none; margin: 0; padding: 0; }
+.body { border-top: 1px solid var(--line); }
+.body[hidden] { display: none; }
 
-.row {
+body.up .card { flex-direction: column-reverse; }
+body.up .body { border-top: 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column-reverse; }
+body.up .body[hidden] { display: none; }
+
+.chips {
   display: flex;
+  gap: 6px;
+  padding: 12px 16px 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.chips::-webkit-scrollbar { display: none; }
+.chips[hidden] { display: none; }
+
+.chip {
+  flex: none;
+  height: 28px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--chip);
+  box-shadow: inset 0 0 0 1px var(--chip-rim);
+  color: var(--ink);
+  font: 500 13px/28px var(--ui);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+.chip[aria-selected="true"] {
+  background: var(--accent);
+  color: var(--accent-ink);
+  box-shadow: 0 2px 8px -3px rgba(79, 104, 232, 0.7);
+}
+
+.list {
+  max-height: 392px;
+  overflow-y: auto;
+  padding: 2px 8px 4px;
+  scrollbar-width: thin;
+}
+.list[hidden] { display: none; }
+
+.grp {
+  margin: 0;
+  padding: 10px 12px 4px;
+  font: 600 12px/1.2 var(--ui);
+  color: var(--ink-2);
+}
+
+.item {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   height: 48px;
-  padding: 0 12px;
+  padding: 0 12px 0 10px;
   border-radius: 12px;
   cursor: default;
 }
-.row[aria-selected="true"] { background: linear-gradient(180deg, rgba(140, 162, 255, 0.22), rgba(127, 151, 255, 0.14)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08); }
-.row:hover:not([aria-selected="true"]) { background: rgba(255, 255, 255, 0.05); }
+.item[aria-selected="true"] { background: var(--sel); }
 
-.glyph {
-  flex: none;
+.tile {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  font: 600 13px/1 var(--display);
-  color: var(--ink);
-  background: rgba(255, 255, 255, 0.07);
+  color: #fff;
+  font: 700 13px/1 var(--display);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(0, 0, 0, 0.18);
 }
-.glyph.app { background: linear-gradient(160deg, #8ea3ff, #5d75e8); color: #070912; }
-.glyph.k-folder { color: #f2a948; }
-.glyph.k-document { color: #7eb0ff; }
-.glyph.k-picture { color: #63d6a4; }
-.glyph.k-media { color: #e488cf; }
-.glyph.k-program { color: #b79cff; }
-.glyph.k-code { color: #40c3cf; }
+.tile svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.t-app { background: linear-gradient(160deg, #7d8cff, #4f5fe0); }
+.t-document { background: linear-gradient(160deg, #6aa8ff, #2f72e6); }
+.t-folder { background: linear-gradient(160deg, #f8c75a, #e79a1f); }
+.t-picture { background: linear-gradient(160deg, #ff8fa8, #e5507a); }
+.t-media { background: linear-gradient(160deg, #c08bff, #8a4be0); }
+.t-code { background: linear-gradient(160deg, #5fd3b5, #1f9c82); }
+.t-program { background: linear-gradient(160deg, #9aa5b8, #5d6980); }
+.t-archive { background: linear-gradient(160deg, #d6a77a, #a86f3d); }
+.t-file { background: linear-gradient(160deg, #b5bcc8, #7f8899); }
 
-.text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.name, .where {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.name { font-size: 14px; color: var(--ink); }
-.name mark { background: none; color: var(--accent-hi); font-weight: 600; }
-.where { font-size: 12px; color: var(--muted); direction: rtl; text-align: left; }
-.where bdi { direction: ltr; unicode-bidi: plaintext; }
+.txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.nm, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nm { font: 600 14px/1.25 var(--ui); }
+.nm mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.sub { font: 400 12px/1.25 var(--ui); color: var(--ink-2); }
+.when { font: 400 12px/1 var(--ui); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 
-.hint {
-  flex: none;
-  font-size: 12px;
-  color: var(--muted);
-  visibility: hidden;
-}
-.row[aria-selected="true"] .hint { visibility: visible; }
-
-.group {
-  padding: 8px 12px 4px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.status {
+.foot {
   margin: 0;
-  padding: 8px 12px 6px;
-  font-size: 12px;
-  color: var(--muted);
+  padding: 6px 20px 12px;
+  font: 400 12px/1.4 var(--ui);
+  color: var(--ink-2);
 }
-.status:empty { display: none; }
-.status button {
-  padding: 0;
+.foot[hidden] { display: none; }
+.foot button {
   border: 0;
+  padding: 0;
   background: none;
-  color: var(--accent-hi);
+  color: var(--tag-ink);
   font: inherit;
+  font-weight: 600;
   cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
-/* ---------------------------------------------------------------- menu */
-
-.menu { list-style: none; margin: 0; padding: 0; }
+.menu { list-style: none; margin: 0; padding: 6px; }
 .menu[hidden] { display: none; }
 .menu button {
-  display: block;
   width: 100%;
-  height: 40px;
-  padding: 0 14px;
+  text-align: left;
   border: 0;
   border-radius: 10px;
+  padding: 10px 14px;
   background: none;
   color: var(--ink);
-  font: 14px var(--ui);
-  text-align: left;
+  font: 500 14px/1.2 var(--ui);
   cursor: pointer;
 }
-.menu button:hover, .menu button:focus-visible { background: rgba(255, 255, 255, 0.07); outline: 0; }
-.menu li:last-child button { color: #ff9b9b; }
+.menu button:hover, .menu button:focus-visible { background: var(--sel); }
+
+/* ---------------------------------------------------------------- edges */
+
+/* Grab either end of the bar to make it wider or narrower. */
+.edge {
+  position: absolute;
+  top: 12px;
+  width: 16px;
+  height: 56px;
+  z-index: 5;
+  cursor: ew-resize;
+}
+.edge.left { left: 2px; }
+.edge.right { right: 2px; }
+body.up .edge { top: auto; bottom: 28px; }
+
+/* ---------------------------------------------------------------- motion */
+
+/* The bar waits invisible until Begone shows the window, then rises into
+ * place once. Going away, it fades before the window is hidden. */
+.shell {
+  opacity: 0;
+  transform: translateY(-8px) scale(0.975);
+  transform-origin: 50% 40px;
+  transition: opacity 140ms ease-in, transform 160ms ease-in;
+}
+body.in .shell {
+  opacity: 1;
+  transform: none;
+  transition: opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+body.rest-mode .shell { transform: none; }
+body.snap .shell, body.snap .shell * { transition: none !important; }
+
+.body.fresh .list > *, .body.fresh .chips { animation: rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill { transition: none; }
-}
-
-/* Called up with the key: a short settle so the eye finds it. */
-@keyframes settle {
-  from { opacity: 0; transform: translateY(-6px) scale(0.985); }
-  to { opacity: 1; transform: none; }
-}
-body.pop .pill { animation: settle 140ms cubic-bezier(0.2, 0.8, 0.2, 1); }
-@keyframes open-drop {
-  from { opacity: 0; transform: translateY(-4px); }
-  to { opacity: 1; transform: none; }
-}
-.drop:not([hidden]) { animation: open-drop 120ms ease-out; }
-.shell.up .drop:not([hidden]) { animation-name: none; }
-@media (prefers-reduced-motion: reduce) {
-  body.pop .pill, .drop:not([hidden]) { animation: none; }
+  .shell, body.in .shell { transform: none; transition: opacity 120ms linear; }
+  .body.fresh .list > *, .body.fresh .chips { animation: none; }
+  .orb, .orb:hover, .orb:active { transform: none; transition: none; }
 }
