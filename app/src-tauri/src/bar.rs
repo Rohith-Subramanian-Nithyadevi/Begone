@@ -257,6 +257,7 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
         .build();
     match built {
         Ok(w) => {
+            no_frame(&w);
             if (zoom() - 1.0).abs() > 0.001 {
                 let _ = w.set_zoom(zoom());
             }
@@ -496,6 +497,7 @@ fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hid
             crate::lean::wake(w);
             let _ = w.set_always_on_bottom(false);
             let _ = w.set_always_on_top(true);
+            no_frame(w);
             prepare(app, w, gen, "pop", Some(by), just_hidden);
         }
         Target::Rest => {
@@ -503,6 +505,7 @@ fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hid
             place(w, desk_place(app));
             crate::lean::wake(w);
             rest(w, &prefs());
+            no_frame(w);
             prepare(app, w, gen, "rest", None, just_hidden);
         }
     }
@@ -897,6 +900,54 @@ fn leave_out_of_pictures(w: &WebviewWindow, on: bool) {
     }
     #[cfg(not(windows))]
     let _ = (w, on);
+}
+
+/// Takes every trace of a title bar off the bar's window. Without this,
+/// Windows draws a faint caption, with an icon and a close button, wherever
+/// the glass's edges let the screen show through.
+fn no_frame(w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER,
+            WS_CAPTION, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
+            WS_THICKFRAME,
+        };
+        let frame = (WS_CAPTION
+            | WS_BORDER
+            | WS_DLGFRAME
+            | WS_THICKFRAME
+            | WS_SYSMENU
+            | WS_MINIMIZEBOX
+            | WS_MAXIMIZEBOX)
+            .0 as isize;
+        // SAFETY: reading and setting the style bits of the bar's own window.
+        unsafe {
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let plain = (style & !frame) | WS_POPUP.0 as isize;
+            if plain != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, plain);
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED
+                        | SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOOWNERZORDER
+                        | SWP_NOACTIVATE,
+                );
+                crate::log_line(&format!("bar: frame taken off ({style:#x} to {plain:#x})"));
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = w;
 }
 
 #[cfg(test)]
