@@ -6,36 +6,56 @@
   <title>Fetch</title>
   <link rel="stylesheet" href="bar.css">
 </head>
-<body>
-  <div class="shell" id="shell">
-    <div class="pill" id="pill" data-tauri-drag-region>
-      <svg class="mark" viewBox="0 0 32 32" aria-hidden="true" data-tauri-drag-region>
-        <defs>
-          <linearGradient id="orb" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="#aebdff"/>
-            <stop offset="1" stop-color="#5b74ef"/>
-          </linearGradient>
-        </defs>
-        <rect width="32" height="32" rx="16" fill="url(#orb)"/>
-        <ellipse cx="16" cy="9" rx="10" ry="5" fill="#fff" opacity="0.22"/>
-        <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
-        <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
-      </svg>
-      <input id="q" type="text" placeholder="Fetch a file, folder or app" spellcheck="false" autocomplete="off" aria-label="Search files, folders and apps" aria-controls="results">
-      <span class="keys" id="keys" data-tauri-drag-region></span>
-      <button class="more" id="more" type="button" aria-label="Fetch bar menu" aria-haspopup="menu" aria-expanded="false">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg>
-      </button>
-    </div>
-    <div class="drop" id="drop" hidden>
-      <ul class="results" id="results" role="listbox" aria-label="Results"></ul>
-      <p class="status" id="status" role="status"></p>
-      <ul class="menu" id="menu" role="menu" hidden>
-        <li><button type="button" role="menuitem" data-act="open">Open Begone</button></li>
-        <li><button type="button" role="menuitem" data-act="settings">Fetch bar settings</button></li>
-        <li><button type="button" role="menuitem" data-act="desktop" id="menu-desktop">Show on my desktop</button></li>
-        <li><button type="button" role="menuitem" data-act="quit">Quit Begone</button></li>
-      </ul>
+<body class="light">
+  <div class="shell" id="shell" data-tauri-drag-region>
+    <div class="edge left" data-edge="left" title="Drag to make the bar wider or narrower"></div>
+    <div class="edge right" data-edge="right" title="Drag to make the bar wider or narrower"></div>
+
+    <div class="row" id="row" data-tauri-drag-region>
+      <div class="glass card" id="card">
+        <i class="frost" aria-hidden="true"></i>
+        <div class="query" id="query" data-tauri-drag-region>
+          <svg class="lens" viewBox="0 0 20 20" aria-hidden="true" data-tauri-drag-region>
+            <circle cx="8.5" cy="8.5" r="5.75" fill="none" stroke="currentColor" stroke-width="2"/>
+            <path d="M13 13l4.25 4.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <button class="tag" id="tag" type="button" hidden aria-label="Stop looking only in this kind"></button>
+          <input id="q" type="text" placeholder="Fetch a file, folder or app" spellcheck="false" autocomplete="off" aria-label="Search files, folders and apps" aria-controls="list">
+          <span class="keys" id="keys" data-tauri-drag-region></span>
+        </div>
+        <div class="body" id="body" hidden>
+          <div class="chips" id="chips" role="tablist" aria-label="Kinds"></div>
+          <div class="list" id="list" role="listbox" aria-label="Results"></div>
+          <p class="foot" id="foot" role="status"></p>
+          <ul class="menu" id="menu" role="menu" hidden>
+            <li><button type="button" role="menuitem" data-act="open">Open Begone</button></li>
+            <li><button type="button" role="menuitem" data-act="settings">Fetch bar settings</button></li>
+            <li><button type="button" role="menuitem" data-act="bigger">Make the bar bigger</button></li>
+            <li><button type="button" role="menuitem" data-act="smaller">Make the bar smaller</button></li>
+            <li><button type="button" role="menuitem" data-act="desktop" id="menu-desktop">Keep on my desktop</button></li>
+            <li><button type="button" role="menuitem" data-act="quit">Quit Begone</button></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="dock" id="dock">
+        <button class="glass orb" type="button" data-kind="apps" aria-label="Look only in apps" title="Apps">
+          <i class="frost" aria-hidden="true"></i>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="5.5" height="5.5" rx="1.6"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1.6"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.6"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.6"/></svg>
+        </button>
+        <button class="glass orb" type="button" data-kind="documents" aria-label="Look only in documents" title="Documents">
+          <i class="frost" aria-hidden="true"></i>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 2.75h6l3.75 3.75v10a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V3.5a.75.75 0 0 1 .75-.75z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.25 3v3.5h3.75M7.5 10.5h5M7.5 13.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+        </button>
+        <button class="glass orb" type="button" data-kind="folders" aria-label="Look only in folders" title="Folders">
+          <i class="frost" aria-hidden="true"></i>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.75 5.5c0-.83.67-1.5 1.5-1.5h3.4l1.6 1.75h6.5c.83 0 1.5.67 1.5 1.5v7.25c0 .83-.67 1.5-1.5 1.5H4.25c-.83 0-1.5-.67-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="glass orb" type="button" id="more" aria-label="Fetch bar menu" aria-haspopup="menu" aria-expanded="false" title="More">
+          <i class="frost" aria-hidden="true"></i>
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="15" cy="10" r="1.6"/></svg>
+        </button>
+      </div>
     </div>
   </div>
   <script src="bar.js"></script>

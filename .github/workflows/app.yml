@@ -2,7 +2,7 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory, fetch-glass-2]
   pull_request:
   workflow_dispatch:
 
