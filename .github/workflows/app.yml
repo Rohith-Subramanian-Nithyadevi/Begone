@@ -2,13 +2,16 @@ name: Desktop app
 
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass]
+    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory]
   pull_request:
   workflow_dispatch:
 
 jobs:
   windows:
     runs-on: windows-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -157,6 +160,80 @@ jobs:
           $log = if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG -Raw } else { "(no log written)" }
           Write-Host $log
           if ($log -notmatch "search: loaded") { throw "Fetch didn't load its saved list on the second start." }
+
+      # Measures how much memory Begone and its web pages take, as Task
+      # Manager counts it, for the last build on main and for this one: in
+      # the tray, with the bar open, with the window open, and after the
+      # window is closed again.
+      - name: Measure memory, before and after
+        shell: pwsh
+        timeout-minutes: 15
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Add-Type -Namespace W -Name U -MemberDefinition @"
+          [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+          [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
+          "@
+          function Tree($root) {
+            $all = @(Get-CimInstance Win32_Process)
+            $ids = [System.Collections.Generic.HashSet[int]]::new()
+            [void]$ids.Add($root)
+            do {
+              $more = $false
+              foreach ($p in $all) {
+                if ($ids.Contains([int]$p.ParentProcessId) -and $ids.Add([int]$p.ProcessId)) { $more = $true }
+              }
+            } while ($more)
+            $all | Where-Object { $ids.Contains([int]$_.ProcessId) }
+          }
+          function Show-Memory($label, $root) {
+            $procs = @(Tree $root)
+            $perf = @{}
+            Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
+            $total = 0.0
+            $parts = foreach ($p in $procs) {
+              $mb = $perf[[int]$p.ProcessId] / 1MB
+              $total += $mb
+              $role = if ($p.CommandLine -match '--type=(\S+)') { $Matches[1] } elseif ($p.Name -like 'msedgewebview2*') { 'webview' } else { 'begone' }
+              "{0} {1:N0}" -f $role, $mb
+            }
+            Write-Host ("MEMORY {0}: {1:N0} MB in {2} processes ({3})" -f $label, $total, $procs.Count, ($parts -join ", "))
+          }
+          function Run($name, $exe) {
+            $env:BEGONE_HOME = Join-Path $env:RUNNER_TEMP "mem-home-$name"
+            $env:BEGONE_LOG = Join-Path $env:RUNNER_TEMP "mem-$name.log"
+            Copy-Item (Join-Path $env:RUNNER_TEMP "begone-home") $env:BEGONE_HOME -Recurse -Force
+            $app = Start-Process $exe -ArgumentList "--background" -PassThru
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Get-Date) -lt $deadline) {
+              Start-Sleep -Seconds 3
+              if ((Test-Path $env:BEGONE_LOG) -and ((Get-Content $env:BEGONE_LOG -Raw) -match "search: (loaded|.*listed)")) { break }
+            }
+            Start-Sleep -Seconds 20
+            Show-Memory "$name, in the tray" $app.Id
+            Start-Process $exe -ArgumentList "--bar" | Out-Null
+            Start-Sleep -Seconds 10
+            Show-Memory "$name, bar open" $app.Id
+            Start-Process $exe | Out-Null
+            Start-Sleep -Seconds 15
+            Show-Memory "$name, window open" $app.Id
+            $h = [W.U]::FindWindowW($null, "Begone")
+            if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
+            Start-Sleep -Seconds 20
+            if ($app.HasExited) { Write-Host "MEMORY $name, back in the tray: Begone closed with its window" }
+            else { Show-Memory "$name, back in the tray" $app.Id }
+            foreach ($p in (Tree $app.Id)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 5
+            Write-Host "--- $name log (memory lines) ---"
+            if (Test-Path $env:BEGONE_LOG) { Get-Content $env:BEGONE_LOG | Select-String "lean:|index holds|window:|search: loaded" }
+          }
+          $run = gh run list --repo $env:GITHUB_REPOSITORY --workflow app.yml --branch main --event push --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          if ($run) { gh run download $run --repo $env:GITHUB_REPOSITORY -n Begone-windows -D before }
+          if (Test-Path before/begone-app.exe) { Run "before" (Resolve-Path before/begone-app.exe).Path }
+          else { Write-Host "::warning::couldn't get the last build on main to compare with" }
+          Run "after" (Resolve-Path dist/begone-app.exe).Path
 
       # Also prints each screenshot into the log as base64 JPEG lines, so it can be
       # read where artifact downloads aren't available.
