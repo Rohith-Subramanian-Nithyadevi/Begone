@@ -1,8 +1,8 @@
-//! Privacy: which apps used the microphone or camera, and when, with a switch
-//! for each.
+//! Privacy: which apps used the microphone, camera or location, and when,
+//! with a switch for each.
 //!
 //! Windows records this itself (Settings > Privacy & security > Microphone /
-//! Camera, "Recent activity") in the capability access store in the registry:
+//! Camera / Location, "Recent activity") in the capability access store in the registry:
 //! one key per app, with when it last started and stopped using the device. A
 //! stop time of zero means it's using it right now.
 //!
@@ -14,7 +14,7 @@
 //!   use, and offers that shared switch, and ending an app that's using the
 //!   device right now.
 //! * **Everything:** the device's own switch ("Microphone access" / "Camera
-//!   access"), which blocks it for every app.
+//!   access" / "Location services"), which blocks it for every app.
 //!
 //! These are the same settings Windows' Settings app changes, so every change
 //! can be flipped back there or here.
@@ -43,7 +43,7 @@ pub struct AppAccess {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
-    /// microphone or webcam
+    /// microphone, webcam or location
     pub id: &'static str,
     pub name: &'static str,
     /// The device switch for this account.
@@ -89,7 +89,11 @@ pub fn display_name(id: &str, desktop: bool) -> String {
 pub fn devices() -> Vec<Device> {
     #[allow(unused_mut)]
     let mut out = Vec::new();
-    for (id, name) in [("microphone", "Microphone"), ("webcam", "Camera")] {
+    for (id, name) in [
+        ("microphone", "Microphone"),
+        ("webcam", "Camera"),
+        ("location", "Location"),
+    ] {
         #[cfg(windows)]
         out.push(read_device(id, name));
         #[cfg(not(windows))]
@@ -178,7 +182,7 @@ pub struct Switch {
 }
 
 pub fn set(s: &Switch) -> Result<Vec<Device>, String> {
-    if !matches!(s.device.as_str(), "microphone" | "webcam") {
+    if !matches!(s.device.as_str(), "microphone" | "webcam" | "location") {
         return Err("Unknown device.".into());
     }
     let current = devices();
