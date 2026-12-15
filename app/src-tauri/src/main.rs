@@ -1161,6 +1161,7 @@ async fn bar_screen(app: tauri::AppHandle, name: String) {
         let main = app.get_webview_window("main");
         let bare = name == "bar-pill";
         if bare {
+            bar::HOLD.store(true, std::sync::atomic::Ordering::SeqCst);
             if let Some(m) = &main {
                 let _ = m.minimize();
             }
@@ -1171,6 +1172,7 @@ async fn bar_screen(app: tauri::AppHandle, name: String) {
             if let Some(m) = &main {
                 let _ = m.unminimize();
             }
+            bar::HOLD.store(false, std::sync::atomic::Ordering::SeqCst);
         }
     }
 }

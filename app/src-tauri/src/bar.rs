@@ -333,7 +333,13 @@ fn rest(w: &WebviewWindow, p: &Prefs) {
     }
 }
 
+/// CI only: keep the bar up while Begone's window is put away for a picture.
+pub static HOLD: AtomicBool = AtomicBool::new(false);
+
 pub fn on_blur(app: &AppHandle) {
+    if HOLD.load(Ordering::SeqCst) {
+        return;
+    }
     if SUMMONED.load(Ordering::SeqCst) {
         dismiss(app);
     } else if let Some(w) = app.get_webview_window("bar") {
