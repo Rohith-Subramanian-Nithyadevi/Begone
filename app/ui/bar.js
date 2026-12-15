@@ -71,7 +71,28 @@
       const up = await call("bar_fit", { height });
       $("shell").classList.toggle("up", Boolean(up) && open);
     } catch { /* window sizing is best-effort */ }
+    shape();
   }
+
+  // ---------- shape: Windows draws only the pill and the results, nothing
+  // of the rectangle around them.
+
+  let lastShape = "";
+  function piece(node) {
+    const r = parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0;
+    return { x: node.offsetLeft, y: node.offsetTop, w: node.offsetWidth, h: node.offsetHeight, r: Math.min(r, node.offsetHeight / 2) };
+  }
+  function shape() {
+    if (!inApp) return;
+    const pieces = [piece($("pill"))];
+    if (!drop.hidden) pieces.push(piece(drop));
+    const key = JSON.stringify(pieces);
+    if (key === lastShape) return;
+    lastShape = key;
+    call("bar_shape", { pieces }).catch(() => { lastShape = ""; });
+  }
+  if (window.ResizeObserver) new ResizeObserver(() => shape()).observe($("shell"));
+  window.addEventListener("resize", () => shape());
 
   function showDrop(on) {
     drop.hidden = !on;
@@ -249,6 +270,9 @@
   async function autoscan(by) {
     st.shot = true;
     log(`bar summoned by ${by}`);
+    await wait(700);
+    await call("bar_screen", { name: "bar-pill" }).catch(() => {});
+    await wait(1200);
     q.value = "notepad";
     document.body.classList.add("typing");
     for (let i = 0; i < 40; i++) {

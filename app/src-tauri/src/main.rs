@@ -1116,6 +1116,14 @@ fn bar_fit(app: tauri::AppHandle, height: f64) -> bool {
         .unwrap_or(false)
 }
 
+/// The bar's page names its visible pieces, so the window is cut to them.
+#[tauri::command]
+fn bar_shape(app: tauri::AppHandle, pieces: Vec<bar::Piece>) {
+    if let Some(w) = app.get_webview_window("bar") {
+        bar::shape(&w, &pieces);
+    }
+}
+
 /// From the bar's menu: open Begone's window, on a screen if named.
 #[tauri::command]
 fn bar_open_main(app: tauri::AppHandle, view: Option<String>) {
@@ -1147,9 +1155,23 @@ fn bar_selftest() {
 
 /// CI only: a picture of the screen around the bar.
 #[tauri::command]
-fn bar_screen(app: tauri::AppHandle, name: String) {
+async fn bar_screen(app: tauri::AppHandle, name: String) {
     if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        // The pill alone is pictured over the bare desktop.
+        let main = app.get_webview_window("main");
+        let bare = name == "bar-pill";
+        if bare {
+            if let Some(m) = &main {
+                let _ = m.minimize();
+            }
+            std::thread::sleep(std::time::Duration::from_millis(900));
+        }
         bar::screen_picture(&app, &name);
+        if bare {
+            if let Some(m) = &main {
+                let _ = m.unminimize();
+            }
+        }
     }
 }
 
@@ -1348,6 +1370,7 @@ fn main() {
             bar_show,
             bar_dismiss,
             bar_fit,
+            bar_shape,
             bar_open_main,
             bar_selftest,
             bar_screen,
