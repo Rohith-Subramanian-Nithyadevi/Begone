@@ -902,12 +902,50 @@ fn leave_out_of_pictures(w: &WebviewWindow, on: bool) {
     let _ = (w, on);
 }
 
-/// Takes every trace of a title bar off the bar's window. Without this,
-/// Windows draws a faint caption, with an icon and a close button, wherever
-/// the glass's edges let the screen show through.
+/// Takes every trace of a window frame off the bar. Without this, Windows
+/// draws a faint caption (an icon and a close button) and its thin window
+/// border wherever the glass's soft edges let the screen show through, and
+/// may add its own fade on top of the bar's.
 fn no_frame(w: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMNCRP_DISABLED, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_NCRENDERING_POLICY, DWMWA_TRANSITIONS_FORCEDISABLED,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        let size = |n: usize| n as u32;
+        // SAFETY: each value lives for the call and its size is passed along.
+        unsafe {
+            let policy = DWMNCRP_DISABLED;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_NCRENDERING_POLICY,
+                &policy as *const _ as _,
+                size(std::mem::size_of_val(&policy)),
+            );
+            let border = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR,
+                &border as *const _ as _,
+                size(std::mem::size_of_val(&border)),
+            );
+            let corners = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE,
+                &corners as *const _ as _,
+                size(std::mem::size_of_val(&corners)),
+            );
+            let off: i32 = 1; // TRUE
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                &off as *const _ as _,
+                size(std::mem::size_of_val(&off)),
+            );
+        }
         use windows::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER,
