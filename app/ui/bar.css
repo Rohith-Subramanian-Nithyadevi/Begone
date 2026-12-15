@@ -285,15 +285,7 @@ body.up .body[hidden] { display: none; }
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 1px 2px rgba(0, 0, 0, 0.18);
 }
 .tile svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.t-app { background: linear-gradient(160deg, #7d8cff, #4f5fe0); }
-.t-document { background: linear-gradient(160deg, #6aa8ff, #2f72e6); }
-.t-folder { background: linear-gradient(160deg, #f8c75a, #e79a1f); }
-.t-picture { background: linear-gradient(160deg, #ff8fa8, #e5507a); }
-.t-media { background: linear-gradient(160deg, #c08bff, #8a4be0); }
-.t-code { background: linear-gradient(160deg, #5fd3b5, #1f9c82); }
-.t-program { background: linear-gradient(160deg, #9aa5b8, #5d6980); }
-.t-archive { background: linear-gradient(160deg, #d6a77a, #a86f3d); }
-.t-file { background: linear-gradient(160deg, #b5bcc8, #7f8899); }
+.tile.ft svg { width: 18px; height: 18px; stroke-width: 1.8; }
 
 /* An app's own icon: no tile behind it, it fades in over the letter. */
 .tile.has-icon { background: none; box-shadow: none; }
@@ -302,32 +294,6 @@ body.up .body[hidden] { display: none; }
 @keyframes icon-in { from { opacity: 0; transform: scale(0.92); } }
 @media (prefers-reduced-motion: reduce) { .tile.fresh img { animation: none; } }
 
-/* File types: a colour and a short mark for each. */
-.tile.ft svg { width: 18px; height: 18px; stroke-width: 1.8; }
-.mk { font: 800 10px/1 var(--display); letter-spacing: 0.02em; color: #fff; }
-.mk.big { font-size: 16px; font-weight: 800; letter-spacing: 0; }
-.mk.small { font-size: 8px; }
-.ft-pdf { background: linear-gradient(160deg, #ff6b5e, #d92d20); }
-.ft-word { background: linear-gradient(160deg, #4f8ff0, #1d55c4); }
-.ft-excel { background: linear-gradient(160deg, #3fba73, #16794a); }
-.ft-slides { background: linear-gradient(160deg, #ff9257, #d7501b); }
-.ft-md { background: linear-gradient(160deg, #5b6475, #2f3543); }
-.ft-text { background: linear-gradient(160deg, #a7afbd, #6f7889); }
-.ft-book { background: linear-gradient(160deg, #a983f0, #6a45c2); }
-.ft-js { background: linear-gradient(160deg, #f6d84a, #d9b31b); }
-.ft-js .mk { color: #2b2610; }
-.ft-ts { background: linear-gradient(160deg, #4b8fe0, #2563b8); }
-.ft-py { background: linear-gradient(160deg, #4a83c4, #2f5f99); }
-.ft-rs { background: linear-gradient(160deg, #c9774a, #8f4521); }
-.ft-go { background: linear-gradient(160deg, #3cc7e4, #0d97b8); }
-.ft-java { background: linear-gradient(160deg, #e7894a, #b35a1b); }
-.ft-cpp { background: linear-gradient(160deg, #6b8fd6, #3d5ea6); }
-.ft-cs { background: linear-gradient(160deg, #8f6ad8, #5d3aa8); }
-.ft-html { background: linear-gradient(160deg, #f27447, #cf4214); }
-.ft-css { background: linear-gradient(160deg, #5b8ef2, #3361c9); }
-.ft-data { background: linear-gradient(160deg, #6fb5a4, #3c8574); }
-.ft-shell { background: linear-gradient(160deg, #5d6573, #2b313c); }
-.ft-swift { background: linear-gradient(160deg, #ff8a4f, #e2531f); }
 
 .txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .nm, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
