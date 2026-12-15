@@ -248,6 +248,8 @@
     document.body.classList.add("pop");
     q.focus();
     q.select();
+    // The window comes back at the pill's size; give the results their room again.
+    fit();
     refresh();
     if (st.shot === false && st.info && st.info.autoscan) await autoscan(e.payload);
   });
@@ -270,9 +272,6 @@
   async function autoscan(by) {
     st.shot = true;
     log(`bar summoned by ${by}`);
-    await wait(700);
-    await call("bar_screen", { name: "bar-pill" }).catch(() => {});
-    await wait(1200);
     q.value = "notepad";
     document.body.classList.add("typing");
     for (let i = 0; i < 40; i++) {
@@ -286,6 +285,13 @@
     await call("capture", { name: "bar" }).catch(() => {});
     await wait(1200);
     await call("bar_screen", { name: "bar-desktop" }).catch(() => {});
+    // The Copilot key test comes next; once it has, the empty pill alone.
+    await wait(3500);
+    q.value = "";
+    document.body.classList.remove("typing");
+    showDrop(false);
+    await wait(700);
+    await call("bar_screen", { name: "bar-pill" }).catch(() => {});
     await wait(600);
     log("bar shots done");
   }
