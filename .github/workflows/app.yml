@@ -188,7 +188,7 @@ jobs:
             } while ($more)
             $all | Where-Object { $ids.Contains([int]$_.ProcessId) }
           }
-          function Measure($label, $root) {
+          function Show-Memory($label, $root) {
             $procs = @(Tree $root)
             $perf = @{}
             Get-CimInstance Win32_PerfFormattedData_PerfProc_Process | ForEach-Object { $perf[[int]$_.IDProcess] = [double]$_.WorkingSetPrivate }
@@ -212,18 +212,18 @@ jobs:
               if ((Test-Path $env:BEGONE_LOG) -and ((Get-Content $env:BEGONE_LOG -Raw) -match "search: (loaded|.*listed)")) { break }
             }
             Start-Sleep -Seconds 20
-            Measure "$name, in the tray" $app.Id
+            Show-Memory "$name, in the tray" $app.Id
             Start-Process $exe -ArgumentList "--bar" | Out-Null
             Start-Sleep -Seconds 10
-            Measure "$name, bar open" $app.Id
+            Show-Memory "$name, bar open" $app.Id
             Start-Process $exe | Out-Null
             Start-Sleep -Seconds 15
-            Measure "$name, window open" $app.Id
+            Show-Memory "$name, window open" $app.Id
             $h = [W.U]::FindWindowW($null, "Begone")
             if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessageW($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) }
             Start-Sleep -Seconds 20
             if ($app.HasExited) { Write-Host "MEMORY $name, back in the tray: Begone closed with its window" }
-            else { Measure "$name, back in the tray" $app.Id }
+            else { Show-Memory "$name, back in the tray" $app.Id }
             foreach ($p in (Tree $app.Id)) { Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue }
             Start-Sleep -Seconds 5
             Write-Host "--- $name log (memory lines) ---"
