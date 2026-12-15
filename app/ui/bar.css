@@ -295,6 +295,40 @@ body.up .body[hidden] { display: none; }
 .t-archive { background: linear-gradient(160deg, #d6a77a, #a86f3d); }
 .t-file { background: linear-gradient(160deg, #b5bcc8, #7f8899); }
 
+/* An app's own icon: no tile behind it, it fades in over the letter. */
+.tile.has-icon { background: none; box-shadow: none; }
+.tile img { width: 32px; height: 32px; display: block; image-rendering: auto; }
+.tile.fresh img { animation: icon-in 160ms ease-out; }
+@keyframes icon-in { from { opacity: 0; transform: scale(0.92); } }
+@media (prefers-reduced-motion: reduce) { .tile.fresh img { animation: none; } }
+
+/* File types: a colour and a short mark for each. */
+.tile.ft svg { width: 18px; height: 18px; stroke-width: 1.8; }
+.mk { font: 800 10px/1 var(--display); letter-spacing: 0.02em; color: #fff; }
+.mk.big { font-size: 16px; font-weight: 800; letter-spacing: 0; }
+.mk.small { font-size: 8px; }
+.ft-pdf { background: linear-gradient(160deg, #ff6b5e, #d92d20); }
+.ft-word { background: linear-gradient(160deg, #4f8ff0, #1d55c4); }
+.ft-excel { background: linear-gradient(160deg, #3fba73, #16794a); }
+.ft-slides { background: linear-gradient(160deg, #ff9257, #d7501b); }
+.ft-md { background: linear-gradient(160deg, #5b6475, #2f3543); }
+.ft-text { background: linear-gradient(160deg, #a7afbd, #6f7889); }
+.ft-book { background: linear-gradient(160deg, #a983f0, #6a45c2); }
+.ft-js { background: linear-gradient(160deg, #f6d84a, #d9b31b); }
+.ft-js .mk { color: #2b2610; }
+.ft-ts { background: linear-gradient(160deg, #4b8fe0, #2563b8); }
+.ft-py { background: linear-gradient(160deg, #4a83c4, #2f5f99); }
+.ft-rs { background: linear-gradient(160deg, #c9774a, #8f4521); }
+.ft-go { background: linear-gradient(160deg, #3cc7e4, #0d97b8); }
+.ft-java { background: linear-gradient(160deg, #e7894a, #b35a1b); }
+.ft-cpp { background: linear-gradient(160deg, #6b8fd6, #3d5ea6); }
+.ft-cs { background: linear-gradient(160deg, #8f6ad8, #5d3aa8); }
+.ft-html { background: linear-gradient(160deg, #f27447, #cf4214); }
+.ft-css { background: linear-gradient(160deg, #5b8ef2, #3361c9); }
+.ft-data { background: linear-gradient(160deg, #6fb5a4, #3c8574); }
+.ft-shell { background: linear-gradient(160deg, #5d6573, #2b313c); }
+.ft-swift { background: linear-gradient(160deg, #ff8a4f, #e2531f); }
+
 .txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .nm, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nm { font: 600 14px/1.25 var(--ui); }

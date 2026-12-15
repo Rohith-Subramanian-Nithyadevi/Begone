@@ -295,10 +295,63 @@
     return d.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
   }
 
+  // File types that get their own tile: a colour and a short mark, by extension.
+  const MD_MARK = '<svg viewBox="0 0 20 20"><path d="M3 13.5v-7l3 3.5 3-3.5v7"/><path d="M14 6.5v7M11.5 11l2.5 2.5 2.5-2.5"/></svg>';
+  const TYPE = {
+    pdf: { c: "pdf", t: "PDF" },
+    doc: { c: "word", t: "W", big: true }, docx: { c: "word", t: "W", big: true }, odt: { c: "word", t: "W", big: true }, rtf: { c: "word", t: "RTF" }, pages: { c: "word", t: "W", big: true },
+    xls: { c: "excel", t: "X", big: true }, xlsx: { c: "excel", t: "X", big: true }, ods: { c: "excel", t: "X", big: true }, numbers: { c: "excel", t: "X", big: true }, csv: { c: "excel", t: "CSV" },
+    ppt: { c: "slides", t: "P", big: true }, pptx: { c: "slides", t: "P", big: true }, odp: { c: "slides", t: "P", big: true }, key: { c: "slides", t: "P", big: true },
+    md: { c: "md", svg: MD_MARK },
+    txt: { c: "text", t: "TXT" },
+    epub: { c: "book", t: "EPUB", small: true },
+    js: { c: "js", t: "JS" }, jsx: { c: "js", t: "JSX" }, ts: { c: "ts", t: "TS" }, tsx: { c: "ts", t: "TSX" },
+    py: { c: "py", t: "PY" }, ipynb: { c: "py", t: "IPY" }, rs: { c: "rs", t: "RS" }, go: { c: "go", t: "GO" },
+    java: { c: "java", t: "JAVA", small: true }, kt: { c: "java", t: "KT" }, c: { c: "cpp", t: "C" }, h: { c: "cpp", t: "H" }, cpp: { c: "cpp", t: "C++" }, hpp: { c: "cpp", t: "H++" }, cs: { c: "cs", t: "C#" },
+    html: { c: "html", t: "HTML", small: true }, css: { c: "css", t: "CSS" }, json: { c: "data", t: "{ }" }, toml: { c: "data", t: "TOML", small: true }, yaml: { c: "data", t: "YML" }, yml: { c: "data", t: "YML" },
+    sql: { c: "data", t: "SQL" }, sh: { c: "shell", t: "SH" }, ps1: { c: "shell", t: "PS" }, bat: { c: "shell", t: "BAT" }, cmd: { c: "shell", t: "CMD" }, swift: { c: "swift", t: "SW" },
+  };
+  const extOf = (name) => { const i = name.lastIndexOf("."); return i > 0 ? name.slice(i + 1).toLowerCase() : ""; };
+
+  // Apps' own icons: asked for once each, kept for as long as the bar runs.
+  // Until one arrives the tile shows the app's first letter.
+  const icons = new Map();
+  const asking = new Set();
+  function iconImg(url) {
+    const img = el("img", { alt: "", draggable: "false", decoding: "async" });
+    img.src = url;
+    return img;
+  }
+  async function fetchIcons() {
+    const want = [...new Set(st.rows.filter((r) => r.app && !icons.has(r.id) && !asking.has(r.id)).map((r) => r.id))];
+    if (!want.length || !inApp) return;
+    for (const id of want) asking.add(id);
+    let got = {};
+    try { got = (await call("app_icons", { ids: want })) || {}; } catch { /* letters stay */ }
+    for (const id of want) { asking.delete(id); icons.set(id, got[id] || null); }
+    for (const t of list.querySelectorAll(".tile[data-app]")) {
+      const url = icons.get(t.dataset.app);
+      if (url && !t.classList.contains("has-icon")) { t.replaceChildren(iconImg(url)); t.classList.add("has-icon", "fresh"); }
+    }
+  }
+
   function tile(row) {
+    if (row.app) {
+      const url = icons.get(row.id);
+      const t = el("span", { class: `tile t-app${url ? " has-icon" : ""}`, "aria-hidden": "true", "data-app": row.id });
+      if (url) t.append(iconImg(url));
+      else t.textContent = row.name.slice(0, 1).toUpperCase();
+      return t;
+    }
+    const type = !row.dir && TYPE[extOf(row.name)];
+    if (type) {
+      const t = el("span", { class: `tile ft ft-${type.c}`, "aria-hidden": "true" });
+      if (type.svg) t.innerHTML = type.svg;
+      else t.append(el("span", { class: type.big ? "mk big" : type.small ? "mk small" : "mk" }, type.t));
+      return t;
+    }
     const t = el("span", { class: `tile t-${row.kind || "file"}`, "aria-hidden": "true" });
-    if (row.app) t.textContent = row.name.slice(0, 1).toUpperCase();
-    else t.innerHTML = `<svg viewBox="0 0 20 20">${TILE[row.kind] || TILE.file}</svg>`;
+    t.innerHTML = `<svg viewBox="0 0 20 20">${TILE[row.kind] || TILE.file}</svg>`;
     return t;
   }
 
@@ -330,6 +383,7 @@
       }
     }
     list.replaceChildren(...nodes);
+    fetchIcons();
     const s = st.status;
     const k = st.filter && KIND_BY_KEY[st.filter];
     if (!st.rows.length) {
@@ -606,8 +660,19 @@
     document.body.classList.add("typing");
     const r = await run();
     log(`bar fetch ${r ? r.hits.length + r.apps.length : 0} hits`);
-    await wait(700);
+    for (let i = 0; i < 12 && st.rows.some((x) => x.app && !icons.has(x.id)); i++) await wait(100);
+    await wait(500);
+    const apps = st.rows.filter((x) => x.app);
+    log(`bar icons ${apps.filter((x) => icons.get(x.id)).length} of ${apps.length}`);
     await call("capture", { name: "bar" }).catch(() => {});
+    q.value = "readme";
+    await run();
+    log(`bar types ${[...new Set(st.rows.filter((x) => !x.app && !x.dir).map((x) => extOf(x.name)))].join(" ")}`);
+    await wait(500);
+    await call("capture", { name: "bar-types" }).catch(() => {});
+    q.value = "notepad";
+    await run();
+    await wait(300);
     await wait(300);
     await call("bar_screen", { name: "bar-desktop" }).catch(() => {});
     clearQuery();
