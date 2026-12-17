@@ -508,10 +508,27 @@
     renderPrivacy();
   }
 
+  // One device at a time: a bar across the top picks microphone, camera or location.
+  let privacyTab = null;
   function renderPrivacy() {
     const box = $("devices");
     if (!devices) { box.replaceChildren(h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Reading Windows’ records…")); return; }
-    box.replaceChildren(...devices.map((d) => {
+    if (!devices.some((d) => d.id === privacyTab)) {
+      const live = devices.find((d) => d.apps.some((x) => x.inUse));
+      privacyTab = (live || devices[0] || {}).id || null;
+    }
+    const bar = h("div", { class: "seg", role: "tablist", "aria-label": "Device" }, ...devices.map((d) => {
+      const on = d.id === privacyTab;
+      const inUse = d.apps.some((x) => x.inUse);
+      return h("button", {
+        class: `seg-btn${on ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(on),
+        onclick: () => { privacyTab = d.id; renderPrivacy(); },
+      },
+      inUse ? h("span", { class: "seg-live", title: "In use now" }) : null,
+      h("span", {}, d.name),
+      h("small", {}, d.machineBlocked || !d.allowed ? "Off" : String(d.apps.length)));
+    }));
+    box.replaceChildren(bar, ...devices.filter((d) => d.id === privacyTab).map((d) => {
       const what = deviceWord(d);
       const apps = [...d.apps].sort((a, b) => (b.inUse - a.inUse) || ((b.lastStart || 0) - (a.lastStart || 0)));
       const store = apps.filter((a) => !a.desktop);

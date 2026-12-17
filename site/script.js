@@ -248,7 +248,7 @@
     const dbar = $('#dbar');
 
     const TOTAL = 476, APPS = 141, FREE = 64;
-    const ORDER = ['oldgame', 'discord', 'somegame', 'dx', 'crash', 'temp', 'logs', 'oldshooter'];
+    const ORDER = ['oldgame', 'discord', 'somegame', 'temp'];
     const state = { held: [], deleted: 0, free: FREE };
     const cards = {};
 
@@ -520,7 +520,7 @@
             if (n >= word.length) stopTyping();
           }, 110);
         }, 400);
-      }, { threshold: 0.5 });
+      }, { threshold: 0.15 });
       io.observe(out);
     }
   })();
@@ -585,4 +585,22 @@
     }, { threshold: 0.4 });
     io.observe(get);
   })();
+})();
+
+/* Theme switch: flips between light and dark and remembers the choice. */
+(() => {
+  const btn = document.getElementById('theme-btn');
+  if (!btn) return;
+  const root = document.documentElement;
+  const current = () => root.dataset.theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  const say = () => btn.setAttribute('aria-label', current() === 'light' ? 'Switch to dark' : 'Switch to light');
+  say();
+  btn.addEventListener('click', () => {
+    const next = current() === 'light' ? 'dark' : 'light';
+    root.dataset.theme = next;
+    try { localStorage.setItem('begone-theme', next); } catch (e) {}
+    const meta = document.querySelectorAll('meta[name="theme-color"]');
+    meta.forEach((m) => m.setAttribute('content', next === 'light' ? '#f5efe3' : '#0a0c0a'));
+    say();
+  });
 })();
