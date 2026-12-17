@@ -4,7 +4,7 @@
 
 Most cleaners do one slice of the job. WizTree shows what is big. Revo Uninstaller
 finds leftovers, but only for apps you uninstall through it. Storage Sense and
-BleachBit clear a fixed list of known caches. None of them can look at a folder in
+BleachBit clear a fixed list Vof known caches. None of them can look at a folder in
 `AppData` and say *"this belongs to a game you uninstalled last year"*.
 
 Begone puts the pieces together:
