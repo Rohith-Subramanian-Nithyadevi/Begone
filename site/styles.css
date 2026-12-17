@@ -141,7 +141,7 @@ img { max-width: 100%; height: auto; display: block; }
 }
 .top-in { display: flex; align-items: center; gap: 28px; height: 64px; }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 600 19px/1 var(--display); }
-.mark { width: 28px; height: 28px; flex: none; }
+.mark { width: 28px; height: 28px; flex: none; border-radius: 7px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
 .top-nav { display: flex; gap: 22px; margin-left: auto; font-size: 15px; }
 .top-nav a { color: var(--ink-2); text-decoration: none; }
 .top-nav a:hover { color: var(--ink); }
@@ -609,7 +609,7 @@ kbd {
   pointer-events: none;
 }
 .get-in { position: relative; display: grid; justify-items: center; gap: 22px; }
-.mark-big { width: 104px; height: 104px; filter: drop-shadow(0 20px 40px color-mix(in srgb, var(--brand) 55%, transparent)); }
+.mark-big { width: 104px; height: 104px; border-radius: 26px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent), 0 20px 40px -10px color-mix(in srgb, var(--shade) 60%, transparent); }
 .mb-arc { stroke-dasharray: 1; stroke-dashoffset: 0; }
 .mb-dot { transform-origin: 23.2px 21.5px; }
 .get.armed .mb-arc { stroke-dashoffset: 1; }
