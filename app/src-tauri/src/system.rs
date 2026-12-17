@@ -361,7 +361,9 @@ fn collect_shortcuts(
     };
     for entry in read.flatten() {
         let path = entry.path();
-        let Ok(kind) = entry.file_type() else { continue };
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         if kind.is_dir() {
             if depth > 0 {
                 collect_shortcuts(&path, depth - 1, seen, out);
@@ -375,7 +377,10 @@ fn collect_shortcuts(
         if !matches!(ext.as_str(), "lnk" | "url" | "appref-ms") {
             continue;
         }
-        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()) else {
+        let Some(name) = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().trim().to_string())
+        else {
             continue;
         };
         let low = name.to_lowercase();
@@ -391,8 +396,8 @@ fn shortcut_folders() -> Vec<(std::path::PathBuf, u32)> {
     {
         use windows::Win32::System::Com::CoTaskMemFree;
         use windows::Win32::UI::Shell::{
-            SHGetKnownFolderPath, FOLDERID_CommonStartMenu, FOLDERID_Desktop,
-            FOLDERID_PublicDesktop, FOLDERID_StartMenu, KF_FLAG_DEFAULT,
+            FOLDERID_CommonStartMenu, FOLDERID_Desktop, FOLDERID_PublicDesktop, FOLDERID_StartMenu,
+            SHGetKnownFolderPath, KF_FLAG_DEFAULT,
         };
         let mut dirs = Vec::new();
         for (id, depth) in [
@@ -445,7 +450,8 @@ pub fn recent_items() -> Vec<(String, u64)> {
         // used and dropped here, and the buffer outlives the call writing it.
         unsafe {
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            let Ok(link) =
+                CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
             else {
                 return Vec::new();
             };
@@ -469,14 +475,14 @@ pub fn recent_items() -> Vec<(String, u64)> {
                 else {
                     continue;
                 };
-                if file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).is_err() {
+                if file
+                    .Load(&HSTRING::from(path.as_os_str()), STGM_READ)
+                    .is_err()
+                {
                     continue;
                 }
                 let mut buf = [0u16; 1024];
-                if link
-                    .GetPath(&mut buf, std::ptr::null_mut(), 0)
-                    .is_err()
-                {
+                if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_err() {
                     continue;
                 }
                 let target = PWSTR(buf.as_mut_ptr()).to_string().unwrap_or_default();
@@ -556,7 +562,11 @@ pub fn parse_profiles(local_state: &str) -> Vec<(String, String)> {
     };
     let order: Vec<String> = v["profile"]["profiles_order"]
         .as_array()
-        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| s.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default();
     let Some(cache) = v["profile"]["info_cache"].as_object() else {
         return Vec::new();
@@ -801,10 +811,16 @@ mod profile_tests {
             "info_cache":{"Default":{"name":"Personal"},"Profile 2":{"name":"Work"},"Profile 3":{"name":" "}}}}"#;
         assert_eq!(
             parse_profiles(state),
-            vec![("Profile 2".into(), "Work".into()), ("Default".into(), "Personal".into())]
+            vec![
+                ("Profile 2".into(), "Work".into()),
+                ("Default".into(), "Personal".into())
+            ]
         );
         assert!(parse_profiles("not json").is_empty());
-        assert_eq!(profile_parts("profile:C:/b/chrome.exe|Profile 2"), Some(("C:/b/chrome.exe", "Profile 2")));
+        assert_eq!(
+            profile_parts("profile:C:/b/chrome.exe|Profile 2"),
+            Some(("C:/b/chrome.exe", "Profile 2"))
+        );
     }
 }
 

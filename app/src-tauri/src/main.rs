@@ -824,7 +824,10 @@ fn start_menu_apps() -> Vec<search::App> {
             added += 1;
         }
     }
-    log_line(&format!("apps: {} listed, {added} from shortcuts and browser profiles", apps.len()));
+    log_line(&format!(
+        "apps: {} listed, {added} from shortcuts and browser profiles",
+        apps.len()
+    ));
     apps
 }
 
