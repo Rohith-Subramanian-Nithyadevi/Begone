@@ -290,7 +290,6 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     }
 }
 
-
 /// Where the bar rests on the desktop: centred, a quarter of the way down the main screen.
 fn desk_place(app: &AppHandle) -> (f64, f64) {
     default_place(app)
@@ -798,8 +797,8 @@ pub fn glass(w: &WebviewWindow, on: bool) {
 fn set_blur(w: &WebviewWindow, on: bool) -> bool {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
-        use windows::core::{s, w};
         use windows::core::BOOL;
+        use windows::core::{s, w};
         use windows::Win32::Foundation::HWND;
         use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 
@@ -832,7 +831,11 @@ fn set_blur(w: &WebviewWindow, on: bool) -> bool {
             };
             let set: SetWca = std::mem::transmute(f);
             let mut policy = AccentPolicy {
-                state: if on { ACCENT_ENABLE_ACRYLICBLURBEHIND } else { 0 },
+                state: if on {
+                    ACCENT_ENABLE_ACRYLICBLURBEHIND
+                } else {
+                    0
+                },
                 flags: 0,
                 color: if matches!(w.theme(), Ok(tauri::Theme::Light)) {
                     TINT_LIGHT
@@ -937,7 +940,14 @@ fn frameless(w: &WebviewWindow) {
         // SAFETY: the bar's window lives as long as the app; the callback is
         // a plain function with no captured state.
         let ok = unsafe { SetWindowSubclass(hwnd, Some(proc), 0xBA2, 0) }.as_bool();
-        crate::log_line(&format!("bar: frame {}", if ok { "kept off for good" } else { "hook failed" }));
+        crate::log_line(&format!(
+            "bar: frame {}",
+            if ok {
+                "kept off for good"
+            } else {
+                "hook failed"
+            }
+        ));
     }
 }
 
@@ -1261,8 +1271,8 @@ pub mod keys {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT, VK_LWIN,
-            VK_MENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
+            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT,
+            VK_LWIN, VK_MENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
@@ -1332,7 +1342,8 @@ pub mod keys {
                         if !SPACE_HELD.swap(true, Ordering::SeqCst) {
                             // A harmless unassigned key, so letting go of Win
                             // doesn't open Start.
-                            let dummy = [key(VIRTUAL_KEY(0xE8), false), key(VIRTUAL_KEY(0xE8), true)];
+                            let dummy =
+                                [key(VIRTUAL_KEY(0xE8), false), key(VIRTUAL_KEY(0xE8), true)];
                             // SAFETY: plain call with a local array.
                             unsafe { SendInput(&dummy, std::mem::size_of::<INPUT>() as i32) };
                             if let Some(app) = APP.get() {
