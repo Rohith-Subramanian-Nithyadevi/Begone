@@ -536,8 +536,10 @@ img { max-width: 100%; height: auto; display: block; }
 .aw-body {
   position: relative;
   padding: 10px;
+  height: 356px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
 }
 @keyframes rustScanSweep {
   0% { transform: translateY(-100%); opacity: 0; }
@@ -572,9 +574,8 @@ img { max-width: 100%; height: auto; display: block; }
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-.aw-folder-list.is-scrollable {
-  max-height: 340px;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
 }
 .aw-folder-list::-webkit-scrollbar { width: 5px; }
@@ -815,6 +816,7 @@ img { max-width: 100%; height: auto; display: block; }
 
 /* Index hint */
 .aw-index-hint {
+  flex: none;
   padding: 8px 12px 2px;
   display: flex;
   align-items: center;

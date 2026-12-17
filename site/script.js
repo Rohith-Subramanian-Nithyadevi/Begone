@@ -333,7 +333,6 @@
       }
 
       folderListEl.innerHTML = '';
-      folderListEl.classList.remove('is-scrollable');
 
       if (!activeIds.length) {
         emptySearchEl.hidden = true;
@@ -357,7 +356,6 @@
 
       const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 3;
       const visibleFolders = limitDefault ? matchedFolders.slice(0, 3) : matchedFolders;
-      folderListEl.classList.toggle('is-scrollable', visibleFolders.length > 4);
 
       if (!tokens.length && matchedFolders.length > 3) {
         indexHintEl.hidden = false;
