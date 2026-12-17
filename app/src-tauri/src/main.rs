@@ -1590,3 +1590,29 @@ fn main() {
             }
         });
 }
+
+#[cfg(test)]
+mod ui_files_tests {
+    /// A byte-order mark anywhere but the very start of a stylesheet becomes
+    /// part of the next selector, and the browser drops that whole rule.
+    #[test]
+    fn stylesheets_have_no_stray_byte_order_marks() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ui");
+        for entry in std::fs::read_dir(&dir).unwrap().flatten() {
+            let path = entry.path();
+            if !matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("css" | "js" | "html")
+            ) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            let body = text.strip_prefix('\u{feff}').unwrap_or(&text);
+            assert!(
+                !body.contains('\u{feff}'),
+                "{} has a byte-order mark inside it",
+                path.display()
+            );
+        }
+    }
+}

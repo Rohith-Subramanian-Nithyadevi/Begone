@@ -27,7 +27,7 @@
   font-display: swap;
 }
 
-﻿/* Fetch bar: one pill, like a launcher. Typing opens results below it,
+/* Fetch bar: one pill, like a launcher. Typing opens results below it,
  * grouped by kind, with chips to look in one kind only.
  *
  * The window is clear and square; the page draws the pill itself, with true
