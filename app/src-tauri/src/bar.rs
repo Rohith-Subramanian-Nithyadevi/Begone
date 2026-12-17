@@ -3,7 +3,7 @@
 //! the Fetch screen, so it shares its speed.
 //!
 //! How it opens:
-//! - a keyboard shortcut (Ctrl+Alt+Space unless changed), while Begone runs;
+//! - a keyboard shortcut (Win+Space unless changed), while Begone runs;
 //! - the Copilot key, caught by a keyboard hook while Begone runs, when the
 //!   user turns that on;
 //! - `begone-app.exe --bar`, which is what the packaged app's "Fetch" entry
@@ -15,17 +15,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindow};
 
-/// The window's height with only the bar showing, in the page's pixels:
-/// the pill plus room above and below for its shadow.
-pub const COLLAPSED: f64 = 96.0;
-/// The window's width until it's resized; the bar fills it, less its shadow.
-pub const DEFAULT_WIDTH: f64 = 800.0;
-pub const MIN_WIDTH: f64 = 480.0;
+/// The window's height with only the bar showing, in the page's pixels. The
+/// window is exactly the bar: Windows rounds its corners and blurs behind it.
+pub const COLLAPSED: f64 = 56.0;
+/// The window's width until it's resized; the bar fills it.
+pub const DEFAULT_WIDTH: f64 = 680.0;
+pub const MIN_WIDTH: f64 = 420.0;
 pub const MAX_WIDTH: f64 = 1280.0;
 /// How far the bar's size can be turned down and up (the page's zoom).
 pub const MIN_ZOOM: f64 = 0.8;
 pub const MAX_ZOOM: f64 = 1.4;
-pub const DEFAULT_SHORTCUT: &str = "Ctrl+Alt+Space";
+pub const DEFAULT_SHORTCUT: &str = "Super+Space";
+/// The default before Win+Space; a bar still on it moves to the new one.
+const OLD_DEFAULT: &str = "Ctrl+Alt+Space";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -34,8 +36,10 @@ pub struct Prefs {
     pub on_desktop: bool,
     /// The bar stays above other windows instead.
     pub on_top: bool,
-    /// Global shortcut, like "Ctrl+Alt+Space". None turns it off.
+    /// Global shortcut, like "Super+Space" (Win+Space). None turns it off.
     pub shortcut: Option<String>,
+    /// The shortcut was picked in settings, not left at the default.
+    pub shortcut_chosen: bool,
     /// Catch the Copilot key while Begone runs.
     pub copilot_key: bool,
     /// Where the bar was left, in logical pixels.
@@ -55,6 +59,7 @@ impl Default for Prefs {
             on_desktop: false,
             on_top: false,
             shortcut: Some(DEFAULT_SHORTCUT.into()),
+            shortcut_chosen: false,
             copilot_key: false,
             x: None,
             y: None,
@@ -105,10 +110,13 @@ fn prefs_file() -> Option<PathBuf> {
 pub fn prefs() -> Prefs {
     let mut g = PREFS.lock().unwrap();
     if g.is_none() {
-        let loaded = prefs_file()
+        let mut loaded: Prefs = prefs_file()
             .and_then(|f| std::fs::read(f).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        if !loaded.shortcut_chosen && loaded.shortcut.as_deref() == Some(OLD_DEFAULT) {
+            loaded.shortcut = Some(DEFAULT_SHORTCUT.into());
+        }
         *g = Some(loaded);
     }
     g.clone().unwrap()
@@ -168,6 +176,7 @@ pub fn set(app: &AppHandle, next: Prefs, start_with: bool) -> Result<Info, Strin
     next.width = before.width;
     next.zoom = before.zoom;
     next.welcomed = next.welcomed || before.welcomed;
+    next.shortcut_chosen = before.shortcut_chosen || next.shortcut != before.shortcut;
 
     if next.shortcut != before.shortcut {
         apply_shortcut(app, next.shortcut.as_deref())?;
@@ -258,6 +267,10 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     match built {
         Ok(w) => {
             no_frame(&w);
+            shape(&w);
+            let can = set_blur(&w, false);
+            BLUR.store(can, Ordering::SeqCst);
+            crate::log_line(&format!("bar: live blur {}", if can { "ready" } else { "not offered" }));
             if (zoom() - 1.0).abs() > 0.001 {
                 let _ = w.set_zoom(zoom());
             }
@@ -316,13 +329,14 @@ fn place(w: &WebviewWindow, at: (f64, f64)) {
 
 // ------------------------------------------------------------------ motion
 //
-// Opening and closing are one motion each, led by the page. To close, the
-// page fades the bar out and says when it's done; only then is the window
-// hidden, so the next open never starts from an old picture of the bar. To
-// open, the window is placed while hidden, a blurred picture of what's
-// behind it is handed to the page, and the window is shown once the page is
-// ready, so the bar fades in once and in one piece. If the page doesn't
-// answer in time, Begone carries on without it.
+// Opening and closing are one motion each, led by the page, and Windows never
+// puts a frame on the screen that the page didn't just draw:
+// - To open, the window is placed and shown *cloaked*: Windows composes it
+//   but keeps it off the screen. The page resets itself, draws, and says it's
+//   ready; only then is the window uncloaked, and the page fades the bar in.
+// - To close, the page fades the bar out, and the window is cloaked before
+//   it's hidden, so nothing of the old bar can flash up on the next opening.
+// If the page doesn't answer in time, Begone carries on without it.
 
 /// Where the bar is going.
 #[derive(Debug, Clone)]
@@ -352,21 +366,8 @@ static STEP: Mutex<Option<Step>> = Mutex::new(None);
 static GEN: AtomicU64 = AtomicU64::new(0);
 /// "pop", "rest" or "hidden": what the bar is doing now.
 static MODE: Mutex<&'static str> = Mutex::new("hidden");
-static BACKDROP: Mutex<Option<Backdrop>> = Mutex::new(None);
-
-/// A blurred stand-in for what's behind the bar: a small picture of the
-/// screen the bar is on, and where that screen is, in logical pixels.
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Backdrop {
-    pub url: String,
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    /// The screen is mostly light, so the bar uses dark text.
-    pub light: bool,
-}
+/// Windows blurs what's behind the bar live (acrylic).
+static BLUR: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -374,9 +375,7 @@ struct Arrive {
     gen: u64,
     mode: &'static str,
     by: Option<String>,
-    backdrop: Option<Backdrop>,
-    x: f64,
-    y: f64,
+    blur: bool,
 }
 
 /// What the page asks for when it starts, in case it missed an arrival.
@@ -385,10 +384,13 @@ struct Arrive {
 pub struct State {
     pub shown: bool,
     pub mode: &'static str,
-    pub backdrop: Option<Backdrop>,
-    pub x: f64,
-    pub y: f64,
     pub zoom: f64,
+    pub blur: bool,
+    /// An opening waiting for the page: its number, so a page that loaded
+    /// late can say it's ready.
+    pub pending: Option<u64>,
+    /// What that opening is for: "pop" or "rest".
+    pub pending_mode: Option<&'static str>,
 }
 
 fn logical_pos(w: &WebviewWindow) -> (f64, f64) {
@@ -399,20 +401,23 @@ fn logical_pos(w: &WebviewWindow) -> (f64, f64) {
 }
 
 pub fn state(app: &AppHandle) -> State {
+    PAGE_SEEN.fetch_add(1, Ordering::SeqCst);
+    // Each lock is taken and let go on its own line: the same lock twice in
+    // one expression would wait on itself.
     let w = app.get_webview_window("bar");
-    let (x, y) = w.as_ref().map(logical_pos).unwrap_or((0.0, 0.0));
+    let mode = *MODE.lock().unwrap();
+    let pending = STEP.lock().unwrap().as_ref().and_then(|s| match s.stage {
+        Stage::In { .. } => Some(s.gen),
+        Stage::Out(_) => None,
+    });
     State {
-        shown: w.is_some_and(|w| w.is_visible().unwrap_or(false)),
-        mode: *MODE.lock().unwrap(),
-        backdrop: BACKDROP.lock().unwrap().clone(),
-        x,
-        y,
+        shown: w.is_some_and(|w| w.is_visible().unwrap_or(false)) && !cloaked(),
+        mode,
         zoom: zoom(),
+        blur: BLUR.load(Ordering::SeqCst),
+        pending,
+        pending_mode: Some(mode).filter(|m| *m != "hidden"),
     }
-}
-
-fn is_current(gen: u64) -> bool {
-    STEP.lock().unwrap().as_ref().is_some_and(|s| s.gen == gen)
 }
 
 /// Run `step_done` for this step later, in case the page never answers.
@@ -431,16 +436,19 @@ fn later(app: &AppHandle, gen: u64, ms: u64) {
 fn go(app: &AppHandle, target: Target) {
     let Some(w) = window(app) else { return };
     let gen = GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    if w.is_visible().unwrap_or(false) {
+    if w.is_visible().unwrap_or(false) && !cloaked() {
         *STEP.lock().unwrap() = Some(Step {
             gen,
             stage: Stage::Out(target),
         });
         let _ = app.emit_to("bar", "bar-out", gen);
-        later(app, gen, 450);
+        later(app, gen, 320);
     } else {
         *STEP.lock().unwrap() = None;
-        arrive(app, &w, gen, target, false);
+        if w.is_visible().unwrap_or(false) {
+            let _ = w.hide();
+        }
+        arrive(app, &w, gen, target);
     }
 }
 
@@ -464,11 +472,17 @@ pub fn step_done(app: &AppHandle, gen: u64, late: bool) -> bool {
     }
     match step.stage {
         Stage::Out(target) => {
+            cloak(&w, true);
+            set_blur(&w, false);
             let _ = w.hide();
-            arrive(app, &w, gen, target, true);
+            arrive(app, &w, gen, target);
         }
         Stage::In { focus, by } => {
-            let _ = w.show();
+            if !w.is_visible().unwrap_or(false) {
+                let _ = w.show();
+            }
+            no_frame(&w);
+            cloak(&w, false);
             if focus {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
@@ -484,7 +498,7 @@ pub fn step_done(app: &AppHandle, gen: u64, late: bool) -> bool {
 }
 
 /// The window is hidden: put it where it's going, and get the page ready.
-fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hidden: bool) {
+fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target) {
     match target {
         Target::Hidden => {
             *MODE.lock().unwrap() = "hidden";
@@ -498,7 +512,7 @@ fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hid
             let _ = w.set_always_on_bottom(false);
             let _ = w.set_always_on_top(true);
             no_frame(w);
-            prepare(app, w, gen, "pop", Some(by), just_hidden);
+            prepare(app, w, gen, "pop", Some(by));
         }
         Target::Rest => {
             *MODE.lock().unwrap() = "rest";
@@ -506,21 +520,14 @@ fn arrive(app: &AppHandle, w: &WebviewWindow, gen: u64, target: Target, just_hid
             crate::lean::wake(w);
             rest(w, &prefs());
             no_frame(w);
-            prepare(app, w, gen, "rest", None, just_hidden);
+            prepare(app, w, gen, "rest", None);
         }
     }
 }
 
-/// Take the picture behind the bar (away from the main thread), hand it to
-/// the page, and wait for the page to say it's ready.
-fn prepare(
-    app: &AppHandle,
-    w: &WebviewWindow,
-    gen: u64,
-    mode: &'static str,
-    by: Option<String>,
-    just_hidden: bool,
-) {
+/// Show the window cloaked, so the page can draw its first frame where no
+/// one sees it, and ask the page to get ready.
+fn prepare(app: &AppHandle, w: &WebviewWindow, gen: u64, mode: &'static str, by: Option<String>) {
     *STEP.lock().unwrap() = Some(Step {
         gen,
         stage: Stage::In {
@@ -528,36 +535,26 @@ fn prepare(
             by: by.clone(),
         },
     });
-    let app = app.clone();
-    let w = w.clone();
-    std::thread::spawn(move || {
-        if just_hidden {
-            // Let Windows draw the screen without the bar before the picture.
-            std::thread::sleep(std::time::Duration::from_millis(60));
-        }
-        let backdrop = backdrop(&w, false);
-        if backdrop.is_some() {
-            *BACKDROP.lock().unwrap() = backdrop.clone();
-        }
-        if !is_current(gen) {
-            return;
-        }
-        let (x, y) = logical_pos(&w);
-        let _ = app.emit_to(
-            "bar",
-            "bar-in",
-            Arrive {
-                gen,
-                mode,
-                by,
-                backdrop,
-                x,
-                y,
-            },
-        );
-        later(&app, gen, 700);
-    });
+    cloak(w, true);
+    let _ = w.show();
+    no_frame(w);
+    let _ = app.emit_to(
+        "bar",
+        "bar-in",
+        Arrive {
+            gen,
+            mode,
+            by,
+            blur: BLUR.load(Ordering::SeqCst),
+        },
+    );
+    // A page that has only just been made needs longer to load.
+    let fresh = PAGE_SEEN.load(Ordering::SeqCst) == 0;
+    later(app, gen, if fresh { 2500 } else { 450 });
 }
+
+/// The page has asked for the bar's state at least once, so it's loaded.
+pub static PAGE_SEEN: AtomicU64 = AtomicU64::new(0);
 
 /// Bring the bar up in the middle of the screen and put the cursor in it.
 pub fn summon(app: &AppHandle, by: &str) {
@@ -621,14 +618,12 @@ pub fn on_blur(app: &AppHandle) {
     }
 }
 
-/// The bar moved: tell the page (so its glass lines up with the screen),
-/// and remember where a resting bar was left, a moment after it stops.
+/// The bar moved: remember where a resting bar was left, a moment after it
+/// stops.
 pub fn on_moved(app: &AppHandle) {
     let Some(w) = app.get_webview_window("bar") else {
         return;
     };
-    let (x, y) = logical_pos(&w);
-    let _ = app.emit_to("bar", "bar-moved", (x, y));
     // Only the resting bar's place is kept; the pop-up always centres.
     if EXPANDED.load(Ordering::SeqCst)
         || SUMMONED.load(Ordering::SeqCst)
@@ -636,9 +631,9 @@ pub fn on_moved(app: &AppHandle) {
     {
         return;
     }
+    let (x, y) = logical_pos(&w);
     *ANCHOR.lock().unwrap() = Some((x, y));
     let gen = SAVE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(700));
         if SAVE_GEN.load(Ordering::SeqCst) != gen {
@@ -648,19 +643,6 @@ pub fn on_moved(app: &AppHandle) {
         p.x = Some(x);
         p.y = Some(y);
         store(&p);
-        // Dragged onto another screen: picture that one instead.
-        let off = BACKDROP.lock().unwrap().as_ref().is_none_or(|b| {
-            let cx = x + width() / 2.0;
-            cx < b.x || cx > b.x + b.w || y < b.y || y > b.y + b.h
-        });
-        if off && *MODE.lock().unwrap() == "rest" {
-            if let Some(w) = app.get_webview_window("bar") {
-                if let Some(b) = backdrop(&w, true) {
-                    *BACKDROP.lock().unwrap() = Some(b.clone());
-                    let _ = app.emit_to("bar", "bar-backdrop", b);
-                }
-            }
-        }
     });
 }
 
@@ -795,72 +777,111 @@ pub fn fit(w: &WebviewWindow, height: f64) -> Fit {
 
 // ------------------------------------------------------------------ glass
 
-/// A small, blurred-to-be picture of the screen the bar is on. When the bar
-/// is showing, it's left out of the picture for the moment it's taken.
-pub fn backdrop(w: &WebviewWindow, showing: bool) -> Option<Backdrop> {
-    let m = w.current_monitor().ok().flatten()?;
-    let s = m.scale_factor();
-    let rect = (
-        m.position().x,
-        m.position().y,
-        m.size().width as i32,
-        m.size().height as i32,
-    );
-    if showing {
-        leave_out_of_pictures(w, true);
-        std::thread::sleep(std::time::Duration::from_millis(60));
+/// The tint Windows lays over its blur, as 0xAABBGGRR: a neutral grey, dark
+/// or light with Windows' own mode, like a launcher's glass. The page adds a
+/// thin rim and, while fading, a solid tint.
+const TINT_DARK: u32 = 0x66_24_22_20;
+const TINT_LIGHT: u32 = 0x55_F4_F2_F2;
+
+/// Turn the glass on or off. The page leads: Windows draws the blur under the
+/// page, where a fade can't reach it, so the page fades in on a solid tint,
+/// then turns the glass on beneath it; going away, it turns the glass off
+/// first, then fades.
+pub fn glass(w: &WebviewWindow, on: bool) {
+    if BLUR.load(Ordering::SeqCst) {
+        set_blur(w, on);
     }
-    let read = crate::system::screen_pixels(rect);
-    if showing {
-        leave_out_of_pictures(w, false);
-    }
-    let ((x, y, cw, ch), pixels) = match read {
-        Ok(r) => r,
-        Err(e) => {
-            crate::log_line(&format!("bar: couldn't picture the screen behind it: {e}"));
-            return None;
-        }
-    };
-    let (dw, dh, small, light) = shrink(cw, ch, &pixels, 360);
-    let bmp = crate::system::bmp_bytes(dw, dh, 3, &small);
-    Some(Backdrop {
-        url: format!("data:image/bmp;base64,{}", base64(&bmp)),
-        x: x as f64 / s,
-        y: y as f64 / s,
-        w: cw as f64 / s,
-        h: ch as f64 / s,
-        light,
-    })
 }
 
-/// Average BGRA pixels down to about `target` pixels wide, as BGR. Also
-/// says whether the picture is mostly light.
-pub fn shrink(w: i32, h: i32, pixels: &[u8], target: i32) -> (i32, i32, Vec<u8>, bool) {
-    let step = (w / target.max(1)).max(1);
-    let (dw, dh) = ((w / step).max(1), (h / step).max(1));
-    let mut out = Vec::with_capacity((dw * dh * 3) as usize);
-    let mut lum = 0f64;
-    for dy in 0..dh {
-        for dx in 0..dw {
-            let (mut b, mut g, mut r, mut n) = (0u32, 0u32, 0u32, 0u32);
-            for yy in dy * step..((dy + 1) * step).min(h) {
-                let row = (yy * w) as usize * 4;
-                for xx in dx * step..((dx + 1) * step).min(w) {
-                    let i = row + xx as usize * 4;
-                    b += pixels[i] as u32;
-                    g += pixels[i + 1] as u32;
-                    r += pixels[i + 2] as u32;
-                    n += 1;
-                }
-            }
-            let n = n.max(1);
-            let (b, g, r) = (b / n, g / n, r / n);
-            lum += 0.0722 * b as f64 + 0.7152 * g as f64 + 0.2126 * r as f64;
-            out.extend_from_slice(&[b as u8, g as u8, r as u8]);
+/// Ask Windows to blur whatever is behind the bar, live: the glass follows
+/// the screen as it scrolls and changes, with nothing captured or kept. The
+/// blur is cut to the window's region, so it takes the bar's shape. Returns
+/// false when this Windows can't, and the page then uses a solid tint.
+fn set_blur(w: &WebviewWindow, on: bool) -> bool {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::core::{s, w};
+        use windows::core::BOOL;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+        #[repr(C)]
+        struct AccentPolicy {
+            state: u32,
+            flags: u32,
+            color: u32,
+            animation: u32,
+        }
+        #[repr(C)]
+        struct CompositionData {
+            attribute: u32,
+            data: *mut std::ffi::c_void,
+            size: usize,
+        }
+        const WCA_ACCENT_POLICY: u32 = 19;
+        const ACCENT_ENABLE_ACRYLICBLURBEHIND: u32 = 4;
+        type SetWca = unsafe extern "system" fn(HWND, *mut CompositionData) -> BOOL;
+
+        // SAFETY: user32 stays loaded for the life of the process; the
+        // function's signature is the one Windows has used since Windows 10,
+        // and both structs live for the call.
+        unsafe {
+            let Ok(user32) = LoadLibraryW(w!("user32.dll")) else {
+                return false;
+            };
+            let Some(f) = GetProcAddress(user32, s!("SetWindowCompositionAttribute")) else {
+                return false;
+            };
+            let set: SetWca = std::mem::transmute(f);
+            let mut policy = AccentPolicy {
+                state: if on { ACCENT_ENABLE_ACRYLICBLURBEHIND } else { 0 },
+                flags: 0,
+                color: if matches!(w.theme(), Ok(tauri::Theme::Light)) {
+                    TINT_LIGHT
+                } else {
+                    TINT_DARK
+                },
+                animation: 0,
+            };
+            let mut data = CompositionData {
+                attribute: WCA_ACCENT_POLICY,
+                data: &mut policy as *mut _ as *mut _,
+                size: std::mem::size_of::<AccentPolicy>(),
+            };
+            return set(hwnd, &mut data).as_bool();
         }
     }
-    let light = lum / (dw * dh) as f64 > 150.0;
-    (dw, dh, out, light)
+    let _ = (w, on);
+    false
+}
+
+static CLOAKED: AtomicBool = AtomicBool::new(false);
+
+fn cloaked() -> bool {
+    CLOAKED.load(Ordering::SeqCst)
+}
+
+/// Keep the window off the screen while Windows still composes it, so the
+/// page can draw before anyone sees it.
+fn cloak(w: &WebviewWindow, on: bool) {
+    CLOAKED.store(on, Ordering::SeqCst);
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::core::BOOL;
+        use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CLOAK};
+        let value = BOOL::from(on);
+        // SAFETY: the value lives for the call and its size is passed along.
+        let _ = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAK,
+                &value as *const _ as _,
+                std::mem::size_of::<BOOL>() as u32,
+            )
+        };
+    }
+    #[cfg(not(windows))]
+    let _ = w;
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -886,22 +907,6 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
-/// Keep the bar out of screen pictures (only while Begone takes its own).
-fn leave_out_of_pictures(w: &WebviewWindow, on: bool) {
-    #[cfg(windows)]
-    if let Ok(hwnd) = w.hwnd() {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
-        };
-        // SAFETY: plain call on the bar's own window.
-        let _ = unsafe {
-            SetWindowDisplayAffinity(hwnd, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE })
-        };
-    }
-    #[cfg(not(windows))]
-    let _ = (w, on);
-}
-
 /// Takes every trace of a window frame off the bar. Without this, Windows
 /// draws a faint caption (an icon and a close button) and its thin window
 /// border wherever the glass's soft edges let the screen show through, and
@@ -911,7 +916,7 @@ fn no_frame(w: &WebviewWindow) {
     if let Ok(hwnd) = w.hwnd() {
         use windows::Win32::Graphics::Dwm::{
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
         };
         let size = |n: usize| n as u32;
         // SAFETY: each value lives for the call and its size is passed along.
@@ -923,7 +928,7 @@ fn no_frame(w: &WebviewWindow) {
                 &border as *const _ as _,
                 size(std::mem::size_of_val(&border)),
             );
-            let corners = DWMWCP_DONOTROUND;
+            let corners = DWMWCP_ROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
@@ -981,6 +986,19 @@ fn no_frame(w: &WebviewWindow) {
 }
 
 #[cfg(test)]
+mod shortcut_tests {
+    use super::*;
+
+    #[test]
+    fn win_space_is_known_however_written() {
+        assert!(is_win_space("Super+Space"));
+        assert!(is_win_space("Space+Win"));
+        assert!(!is_win_space("Ctrl+Alt+Space"));
+        assert!(!is_win_space("Super+Shift+Space"));
+    }
+}
+
+#[cfg(test)]
 mod glass_tests {
     use super::*;
 
@@ -992,23 +1010,6 @@ mod glass_tests {
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
     }
-
-    #[test]
-    fn shrinking_averages_and_reads_light() {
-        // 4x2 white-and-black picture shrunk to 2 wide: each pixel averages
-        // a white and a black one.
-        let mut px = Vec::new();
-        for i in 0..8 {
-            let v = if i % 2 == 0 { 255 } else { 0 };
-            px.extend_from_slice(&[v, v, v, 255]);
-        }
-        let (w, h, out, light) = shrink(4, 2, &px, 2);
-        assert_eq!((w, h), (2, 1));
-        assert_eq!(out, vec![127, 127, 127, 127, 127, 127]);
-        assert!(!light);
-        let white = vec![255u8; 4 * 4 * 4];
-        assert!(shrink(4, 4, &white, 2).3);
-    }
 }
 
 // ------------------------------------------------------------------ shortcut
@@ -1019,7 +1020,14 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> Result<(), Str
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     *SHORTCUT_ERROR.lock().unwrap() = None;
+    // Windows keeps Win+Space for itself, so it can't be registered; the
+    // keyboard hook catches it instead.
+    let win_space = shortcut.is_some_and(is_win_space);
+    keys::set_win_space(app, win_space);
     let Some(s) = shortcut else { return Ok(()) };
+    if win_space {
+        return Ok(());
+    }
     let result = gs.on_shortcut(s, |app, _, event| {
         if event.state == ShortcutState::Pressed {
             toggle(app, "shortcut");
@@ -1043,6 +1051,12 @@ pub fn apply_shortcut(app: &AppHandle, shortcut: Option<&str>) -> Result<(), Str
         return Err(message);
     }
     Ok(())
+}
+
+fn is_win_space(s: &str) -> bool {
+    let mut parts: Vec<String> = s.split('+').map(|p| p.trim().to_lowercase()).collect();
+    parts.sort();
+    parts == ["space", "super"] || parts == ["space", "win"] || parts == ["meta", "space"]
 }
 
 fn pretty(s: &str) -> String {
@@ -1159,6 +1173,11 @@ pub mod keys {
     use tauri::AppHandle;
 
     static ON: AtomicBool = AtomicBool::new(false);
+    /// Catch Win+Space for the bar.
+    static WIN_SPACE: AtomicBool = AtomicBool::new(false);
+    /// Space went down with Win and was kept from Windows; its release is too.
+    #[cfg(windows)]
+    static SPACE_HELD: AtomicBool = AtomicBool::new(false);
     static APP: OnceLock<AppHandle> = OnceLock::new();
     #[cfg(windows)]
     static HOOK: Once = Once::new();
@@ -1177,17 +1196,28 @@ pub mod keys {
     pub const OURS: usize = 0x00B3_604E;
 
     pub fn set_copilot(app: &AppHandle, on: bool) {
-        let _ = APP.set(app.clone());
         ON.store(on, Ordering::SeqCst);
+        start(app, on);
+    }
+
+    pub fn set_win_space(app: &AppHandle, on: bool) {
+        WIN_SPACE.store(on, Ordering::SeqCst);
+        start(app, on);
+    }
+
+    fn start(app: &AppHandle, on: bool) {
+        let _ = APP.set(app.clone());
         #[cfg(windows)]
         if on {
             HOOK.call_once(|| {
                 std::thread::Builder::new()
-                    .name("copilot-key".into())
+                    .name("keys".into())
                     .spawn(win::run)
                     .ok();
             });
         }
+        #[cfg(not(windows))]
+        let _ = on;
     }
 
     #[cfg(windows)]
@@ -1197,8 +1227,8 @@ pub mod keys {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_F23, VK_LSHIFT, VK_LWIN, VK_RSHIFT,
-            VK_RWIN, VK_SHIFT,
+            KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT, VK_LWIN,
+            VK_MENU, VK_RSHIFT, VK_RWIN, VK_SHIFT, VK_SPACE,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
             CallNextHookEx, GetMessageW, SetWindowsHookExW, HC_ACTION, KBDLLHOOKSTRUCT, MSG,
@@ -1211,9 +1241,9 @@ pub mod keys {
             unsafe {
                 let module = GetModuleHandleW(None).ok().map(|m| HINSTANCE(m.0));
                 match SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), module, 0) {
-                    Ok(_) => crate::log_line("bar: Copilot key hook on"),
+                    Ok(_) => crate::log_line("bar: keyboard hook on"),
                     Err(e) => {
-                        crate::log_line(&format!("bar: Copilot key hook failed: {e}"));
+                        crate::log_line(&format!("bar: keyboard hook failed: {e}"));
                         return;
                     }
                 }
@@ -1247,7 +1277,9 @@ pub mod keys {
         }
 
         unsafe extern "system" fn hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-            if code == HC_ACTION as i32 && ON.load(Ordering::SeqCst) {
+            let copilot = ON.load(Ordering::SeqCst);
+            let win_space = WIN_SPACE.load(Ordering::SeqCst);
+            if code == HC_ACTION as i32 && (copilot || win_space) {
                 // SAFETY: for WH_KEYBOARD_LL, lparam points at a KBDLLHOOKSTRUCT.
                 let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
                 SEEN.fetch_add(1, Ordering::Relaxed);
@@ -1258,7 +1290,31 @@ pub mod keys {
                 } else if vk == VK_SHIFT.0 || vk == VK_LSHIFT.0 || vk == VK_RSHIFT.0 {
                     SHIFT.store(pressed, Ordering::SeqCst);
                 }
-                if k.vkCode == VK_F23.0 as u32 && k.dwExtraInfo != OURS {
+                if win_space && vk == VK_SPACE.0 && k.dwExtraInfo != OURS {
+                    let win = WIN.load(Ordering::SeqCst) || down(VK_LWIN) || down(VK_RWIN);
+                    let other = SHIFT.load(Ordering::SeqCst) || down(VK_CONTROL) || down(VK_MENU);
+                    if pressed && win && !other {
+                        // Held down, the key repeats: open the bar only once.
+                        if !SPACE_HELD.swap(true, Ordering::SeqCst) {
+                            // A harmless unassigned key, so letting go of Win
+                            // doesn't open Start.
+                            let dummy = [key(VIRTUAL_KEY(0xE8), false), key(VIRTUAL_KEY(0xE8), true)];
+                            // SAFETY: plain call with a local array.
+                            unsafe { SendInput(&dummy, std::mem::size_of::<INPUT>() as i32) };
+                            if let Some(app) = APP.get() {
+                                let handle = app.clone();
+                                let _ = app.run_on_main_thread(move || {
+                                    super::super::toggle(&handle, "Win+Space")
+                                });
+                            }
+                        }
+                        return LRESULT(1);
+                    }
+                    if !pressed && SPACE_HELD.swap(false, Ordering::SeqCst) {
+                        return LRESULT(1);
+                    }
+                }
+                if copilot && k.vkCode == VK_F23.0 as u32 && k.dwExtraInfo != OURS {
                     let win = WIN.load(Ordering::SeqCst) || down(VK_LWIN) || down(VK_RWIN);
                     let shift = SHIFT.load(Ordering::SeqCst) || down(VK_SHIFT);
                     if pressed && !(win && shift) {
@@ -1296,8 +1352,7 @@ pub mod keys {
         #[cfg(windows)]
         std::thread::spawn(|| {
             use windows::Win32::UI::Input::KeyboardAndMouse::{
-                SendInput, INPUT, VIRTUAL_KEY, VK_CONTROL, VK_F23, VK_LSHIFT, VK_LWIN, VK_MENU,
-                VK_SPACE,
+                SendInput, INPUT, VIRTUAL_KEY, VK_F23, VK_LSHIFT, VK_LWIN, VK_SPACE,
             };
             let send = |keys: &[(VIRTUAL_KEY, bool)]| {
                 let list: Vec<INPUT> = keys
@@ -1317,14 +1372,12 @@ pub mod keys {
                 ));
             };
             std::thread::sleep(std::time::Duration::from_millis(800));
-            crate::log_line("bar test: pressing Ctrl+Alt+Space");
+            crate::log_line("bar test: pressing Win+Space");
             send(&[
-                (VK_CONTROL, false),
-                (VK_MENU, false),
+                (VK_LWIN, false),
                 (VK_SPACE, false),
                 (VK_SPACE, true),
-                (VK_MENU, true),
-                (VK_CONTROL, true),
+                (VK_LWIN, true),
             ]);
             // Leave the page time to search and take its pictures first.
             std::thread::sleep(std::time::Duration::from_millis(8500));
@@ -1381,81 +1434,18 @@ pub fn screen_picture(app: &AppHandle, name: &str) {
 
 // ------------------------------------------------------------------ shape
 
-/// One rounded piece of the bar, in the page's own pixels: the pill, and the
-/// results below or above it.
-#[derive(Debug, Clone, Copy, Deserialize)]
-pub struct Piece {
-    pub x: f64,
-    pub y: f64,
-    pub w: f64,
-    pub h: f64,
-    pub r: f64,
-}
-
-/// The region Windows draws for the window, in physical pixels: each piece
-/// grown by one pixel, so the page's own soft edge stays inside it. Windows
-/// keeps nothing outside, so no box shows around the pill on any wallpaper.
-pub fn region(pieces: &[Piece], scale: f64) -> Vec<(i32, i32, i32, i32, i32)> {
-    pieces
-        .iter()
-        .filter(|p| p.w > 0.0 && p.h > 0.0)
-        .map(|p| {
-            let left = (p.x * scale).floor() as i32 - 1;
-            let top = (p.y * scale).floor() as i32 - 1;
-            let right = ((p.x + p.w) * scale).ceil() as i32 + 1;
-            let bottom = ((p.y + p.h) * scale).ceil() as i32 + 1;
-            let round = ((p.r * 2.0 * scale).round() as i32 + 2).min(bottom - top);
-            (left, top, right, bottom, round)
-        })
-        .collect()
-}
-
-/// Cut the window to the bar's shape.
-pub fn shape(w: &WebviewWindow, pieces: &[Piece]) {
-    // The page's pixels are zoomed when the bar's size is turned up or down.
-    let scale = w.scale_factor().unwrap_or(1.0) * zoom();
-    let rects = region(pieces, scale);
+/// The window is exactly the bar now and Windows rounds its corners, which
+/// also cuts the live blur (a window region doesn't). So no region is set,
+/// and any left from before is cleared.
+pub fn shape(w: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
-        use windows::Win32::Graphics::Gdi::{
-            CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, HGDIOBJ, RGN_OR,
-        };
-        // SAFETY: the regions are made and combined here; SetWindowRgn takes
-        // ownership of the combined one, and the others are deleted.
+        use windows::Win32::Graphics::Gdi::SetWindowRgn;
+        // SAFETY: clearing the region of the bar's own window.
         unsafe {
-            let all = CreateRoundRectRgn(0, 0, 0, 0, 0, 0);
-            for (l, t, r, b, round) in rects {
-                let one = CreateRoundRectRgn(l, t, r + 1, b + 1, round, round);
-                CombineRgn(Some(all), Some(all), Some(one), RGN_OR);
-                let _ = DeleteObject(HGDIOBJ(one.0));
-            }
-            if SetWindowRgn(hwnd, Some(all), true) == 0 {
-                let _ = DeleteObject(HGDIOBJ(all.0));
-            }
+            SetWindowRgn(hwnd, None, true);
         }
     }
     #[cfg(not(windows))]
-    let _ = rects;
-}
-
-#[cfg(test)]
-mod shape_tests {
-    use super::*;
-
-    #[test]
-    fn the_region_hugs_the_pill_with_a_pixel_to_spare() {
-        let pill = Piece {
-            x: 16.0,
-            y: 14.0,
-            w: 648.0,
-            h: 56.0,
-            r: 28.0,
-        };
-        let r = region(&[pill], 1.5);
-        assert_eq!(r, vec![(23, 20, 997, 106, 86)]);
-        // Fully round ends: the corner is never taller than the piece.
-        let r = region(&[Piece { r: 999.0, ..pill }], 1.0);
-        assert_eq!(r[0].4, r[0].3 - r[0].1);
-        assert!(region(&[Piece { w: 0.0, ..pill }], 1.0).is_empty());
-    }
+    let _ = w;
 }

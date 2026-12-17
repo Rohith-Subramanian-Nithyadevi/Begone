@@ -1,4 +1,4 @@
-// Fetch bar: a frosted pill with four round buttons. Type to find files,
+// Fetch bar: one glass pill, like a launcher. Type to find files,
 // folders and apps, grouped by kind; Enter opens, Ctrl+Enter shows it in its
 // folder, Tab moves between kinds, Esc puts the bar away.
 "use strict";
@@ -20,7 +20,7 @@
   // In a browser (no app), a little sample data so the bar can be looked at.
   const now = Math.floor(Date.now() / 1000);
   const demo = {
-    bar_info: () => ({ shortcut: "Ctrl+Alt+Space", onDesktop: true, copilotKey: false, zoom: 1 }),
+    bar_info: () => ({ shortcut: "Super+Space", onDesktop: true, copilotKey: false, zoom: 1 }),
     search_status: () => ({ state: "ready", files: 1204332, live: true }),
     search_query: ({ query, kind }) => {
       const hits = [
@@ -57,7 +57,7 @@
   const st = {
     filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
     info: null, status: null, menu: false, shot: false,
-    win: { x: 0, y: 0 }, zoom: 1, room: 600, backdrop: null, mode: "hidden", opens: 0,
+    zoom: 1, room: 600, blur: false, mode: "hidden", opens: 0,
   };
 
   const shell = $("shell");
@@ -67,9 +67,7 @@
   const list = $("list");
   const foot = $("foot");
   const menu = $("menu");
-  const more = $("more");
   const tag = $("tag");
-  const orbs = [...document.querySelectorAll(".orb[data-kind]")];
 
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -90,7 +88,7 @@
 
   function keysHint() {
     const s = st.info && st.info.shortcut;
-    $("keys").replaceChildren(...(s ? s.split("+").map((k) => el("kbd", {}, k)) : []));
+    $("keys").replaceChildren(...(s ? s.split("+").map((k) => el("kbd", {}, k === "Super" ? "Win" : k)) : []));
   }
 
   // Where a node sits in the page, ignoring the open and close motion.
@@ -101,34 +99,16 @@
     return { x, y };
   }
 
-  // ---------- glass: the blurred screen behind, lined up with the screen
+  // ---------- glass: Windows blurs the screen behind, live
+  //
+  // The blur sits under the page, where a CSS fade can't reach it. So the
+  // bar fades in on a solid tint, then the glass is turned on beneath it and
+  // the tint thins out; going away, the glass goes first, then the fade.
 
-  const BLEED = 90; // how far .frost reaches past its piece (see bar.css)
-
-  async function useBackdrop(b) {
-    if (!b || !b.url) return;
-    const img = new Image();
-    img.src = b.url;
-    try { await img.decode(); } catch { return; }
-    st.backdrop = b;
-    document.documentElement.style.setProperty("--frost", `url("${b.url}")`);
-    for (const f of document.querySelectorAll(".frost")) f.style.backgroundImage = "var(--frost)";
-    document.body.classList.toggle("light", Boolean(b.light));
-    document.body.classList.toggle("dark", !b.light);
-  }
-
-  function paintGlass() {
-    const b = st.backdrop;
-    document.body.classList.toggle("no-frost", !b);
-    if (!b) return;
-    const z = st.zoom || 1;
-    for (const g of document.querySelectorAll(".glass")) {
-      const f = g.querySelector(":scope > .frost");
-      if (!f) continue;
-      const p = at(g);
-      f.style.backgroundSize = `${b.w / z}px ${b.h / z}px`;
-      f.style.backgroundPosition = `${(b.x - st.win.x) / z - p.x + BLEED}px ${(b.y - st.win.y) / z - p.y + BLEED}px`;
-    }
+  function glass(on) {
+    const live = on && st.blur;
+    document.body.classList.toggle("glass-on", live);
+    if (inApp && st.blur) call("bar_glass", { on: live }).catch(() => {});
   }
 
   // ---------- size: the window grows to fit what the bar shows
@@ -145,7 +125,7 @@
   async function fit(again) {
     const open = !body.hidden;
     if (open) fitList(st.room);
-    const height = open ? Math.ceil(shell.offsetHeight) : 96;
+    const height = open ? Math.ceil(shell.offsetHeight) : 56;
     try {
       const r = await call("bar_fit", { height });
       if (r) {
@@ -157,31 +137,11 @@
       }
     } catch { /* window sizing is best-effort */ }
     shape();
-    paintGlass();
   }
 
-  // ---------- shape: Windows draws only the glass pieces and their shadows
+  // ---------- shape: the window is exactly the bar; Windows rounds it
 
-  // The shape is exactly the glass: Windows shows nothing around it.
-  const GROW = { side: 0, top: 0, bottom: 0 };
-  let lastShape = "";
-  function piece(node) {
-    const p = at(node);
-    const h = node.offsetHeight + GROW.top + GROW.bottom;
-    const r = (parseFloat(getComputedStyle(node).borderTopLeftRadius) || 0) + GROW.side;
-    return { x: p.x - GROW.side, y: p.y - GROW.top, w: node.offsetWidth + 2 * GROW.side, h, r: Math.min(r, h / 2) };
-  }
-  function shape() {
-    if (!inApp) return;
-    const pieces = [piece($("card"))];
-    if (body.hidden) for (const o of document.querySelectorAll(".orb")) pieces.push(piece(o));
-    const key = JSON.stringify(pieces);
-    if (key === lastShape) return;
-    lastShape = key;
-    call("bar_shape", { pieces }).catch(() => { lastShape = ""; });
-  }
-  if (window.ResizeObserver) new ResizeObserver(() => { shape(); paintGlass(); }).observe(shell);
-  window.addEventListener("resize", () => { shape(); paintGlass(); });
+  function shape() { /* nothing to cut: Windows' rounded corners shape the bar */ }
 
   function showBody(on) {
     const was = !body.hidden;
@@ -202,7 +162,6 @@
     tag.hidden = !k;
     tag.textContent = k ? k.label : "";
     q.placeholder = k ? `Fetch ${k.label.toLowerCase()}` : "Fetch a file, folder or app";
-    for (const o of orbs) o.setAttribute("aria-pressed", String(o.dataset.kind === st.filter));
     if (q.value.trim()) run(); else showBody(false);
     q.focus();
   }
@@ -309,6 +268,13 @@
     }
   }
 
+  function appLabel(id) {
+    const s = String(id);
+    if (s.startsWith("profile:")) return "Browser profile";
+    if (s.startsWith("lnk:")) return "Shortcut";
+    return "App";
+  }
+
   function tile(row) {
     if (row.app) {
       const url = icons.get(row.id);
@@ -343,8 +309,9 @@
         tile(row),
         el("span", { class: "txt" },
           el("span", { class: "nm" }, ...marked(row.name, text)),
-          el("span", { class: "sub" }, el("bdi", {}, row.app ? "App" : row.folder))),
-        el("span", { class: "when" }, row.app ? "" : when(row.modified))));
+          el("span", { class: "sub" }, el("bdi", {}, row.app ? appLabel(row.id) : row.folder))),
+        el("span", { class: "when", title: row.opened ? "When you last opened it" : "Last changed" },
+          row.app ? "" : row.opened ? `Opened ${when(row.opened)}` : when(row.modified))));
       }
     }
     list.replaceChildren(...nodes);
@@ -430,13 +397,11 @@
   });
 
   tag.addEventListener("click", () => setFilter(null));
-  for (const o of orbs) o.addEventListener("click", () => setFilter(st.filter === o.dataset.kind ? null : o.dataset.kind));
 
   // ---------- menu
 
   function openMenu() {
     st.menu = true;
-    more.setAttribute("aria-expanded", "true");
     chips.hidden = true;
     list.hidden = true;
     foot.hidden = true;
@@ -448,14 +413,17 @@
   function closeMenu(refit) {
     if (!st.menu) return;
     st.menu = false;
-    more.setAttribute("aria-expanded", "false");
     menu.hidden = true;
     chips.hidden = false;
     list.hidden = false;
     foot.hidden = false;
     if (refit) { if (!st.rows.length) showBody(false); else fit(); q.focus(); }
   }
-  more.addEventListener("click", () => (st.menu ? closeMenu(true) : openMenu()));
+  // The bar's menu opens with a right-click anywhere on the bar.
+  shell.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    if (st.menu) closeMenu(true); else openMenu();
+  });
   menu.addEventListener("click", async (e) => {
     const b = e.target.closest("button");
     const act = b && b.dataset.act;
@@ -516,13 +484,30 @@
   }
 
   // ---------- opening and closing, led by Begone
+  //
+  // Opening: Begone shows the window cloaked (composed, but off the screen)
+  // and sends "bar-in"; the page resets and draws, then says it's ready, and
+  // Begone uncloaks it and sends "bar-shown". Only then does the bar fade in,
+  // so the first frame anyone sees is a fresh one. Closing: the glass goes
+  // off, the bar fades out, and Begone cloaks and hides the window.
 
-  function enter() {
+  const settled = (ms) => Promise.race([frame().then(frame), wait(ms)]);
+  const ended = (ms) => Promise.race([
+    new Promise((r) => shell.addEventListener("transitionend", function done(ev) {
+      if (ev.target === shell && ev.propertyName === "opacity") { shell.removeEventListener("transitionend", done); r(); }
+    })),
+    wait(ms),
+  ]);
+
+  let inGen = 0;
+  async function enter() {
     if (document.body.classList.contains("in")) return;
-    frame().then(() => {
-      document.body.classList.add("in");
-      if (st.mode === "pop") { q.focus(); q.select(); }
-    });
+    const gen = ++inGen;
+    await frame();
+    document.body.classList.add("in");
+    if (st.mode === "pop") { q.focus(); q.select(); }
+    await ended(260);
+    if (gen === inGen && document.body.classList.contains("in")) glass(true);
   }
 
   function reset() {
@@ -532,7 +517,6 @@
       st.filter = null;
       tag.hidden = true;
       q.placeholder = "Fetch a file, folder or app";
-      for (const o of orbs) o.setAttribute("aria-pressed", "false");
     }
     showBody(false);
   }
@@ -541,35 +525,32 @@
   listen("bar-out", async (e) => {
     const gen = e.payload;
     outGen = gen;
+    inGen++;
     closeMenu(false);
+    glass(false);
     document.body.classList.remove("in");
-    await Promise.race([
-      new Promise((r) => shell.addEventListener("transitionend", function done(ev) {
-        if (ev.target === shell && ev.propertyName === "opacity") { shell.removeEventListener("transitionend", done); r(); }
-      })),
-      wait(200),
-    ]);
-    // Let the faded frame reach the screen before the window goes.
-    await frame();
+    await ended(160);
     await frame();
     if (outGen !== gen) return;
     call("bar_out_done", { gen }).catch(() => {});
-    reset();
   });
 
   listen("bar-in", async (e) => {
     const a = e.payload;
     outGen = 0;
+    inGen++;
     st.mode = a.mode;
-    st.win = { x: a.x, y: a.y };
+    st.blur = Boolean(a.blur);
     document.body.classList.add("snap");
-    document.body.classList.remove("in");
+    document.body.classList.remove("in", "glass-on");
+    document.body.classList.toggle("no-blur", !st.blur);
     document.body.classList.toggle("rest-mode", a.mode === "rest");
+    reset();
     void shell.offsetWidth;
     document.body.classList.remove("snap");
-    if (a.backdrop) await useBackdrop(a.backdrop);
-    paintGlass();
     shape();
+    // Let the reset bar reach the (cloaked) screen before it's uncloaked.
+    await settled(80);
     const shown = await call("bar_in_ready", { gen: a.gen }).catch(() => false);
     if (shown) enter();
     if (a.mode === "pop") {
@@ -587,15 +568,6 @@
     showBody(false);
     document.body.classList.remove("up");
     q.blur();
-  });
-  listen("bar-moved", (e) => {
-    const [x, y] = e.payload || [0, 0];
-    st.win = { x, y };
-    paintGlass();
-  });
-  listen("bar-backdrop", async (e) => {
-    await useBackdrop(e.payload);
-    paintGlass();
   });
   window.addEventListener("focus", () => {
     q.focus();
@@ -661,12 +633,20 @@
     const s = await call("bar_state").catch(() => null);
     if (!s) return;
     st.zoom = s.zoom || st.zoom;
-    st.win = { x: s.x, y: s.y };
     st.mode = s.mode;
+    st.blur = Boolean(s.blur);
+    document.body.classList.toggle("no-blur", !st.blur);
     document.body.classList.toggle("rest-mode", s.mode === "rest");
-    if (s.backdrop) await useBackdrop(s.backdrop);
-    paintGlass();
-    shape();
+    // Loaded after Begone asked for an opening: get ready and say so now.
+    if (s.pending && s.pendingMode) {
+      st.mode = s.pendingMode;
+      document.body.classList.toggle("rest-mode", st.mode === "rest");
+      reset();
+      await settled(80);
+      const shown = await call("bar_in_ready", { gen: s.pending }).catch(() => false);
+      if (shown) enter();
+      return;
+    }
     if (s.shown) enter();
   })();
 })();

@@ -7,14 +7,13 @@
   <link rel="stylesheet" href="filetypes.css">
   <link rel="stylesheet" href="bar.css">
 </head>
-<body class="light">
+<body class="no-blur">
   <div class="shell" id="shell" data-tauri-drag-region>
     <div class="edge left" data-edge="left" title="Drag to make the bar wider or narrower"></div>
     <div class="edge right" data-edge="right" title="Drag to make the bar wider or narrower"></div>
 
     <div class="row" id="row" data-tauri-drag-region>
       <div class="glass card" id="card">
-        <i class="frost" aria-hidden="true"></i>
         <div class="query" id="query" data-tauri-drag-region>
           <svg class="lens" viewBox="0 0 20 20" aria-hidden="true" data-tauri-drag-region>
             <circle cx="8.5" cy="8.5" r="5.75" fill="none" stroke="currentColor" stroke-width="2"/>
@@ -37,25 +36,6 @@
             <li><button type="button" role="menuitem" data-act="quit">Quit Begone</button></li>
           </ul>
         </div>
-      </div>
-
-      <div class="dock" id="dock">
-        <button class="glass orb" type="button" data-kind="apps" aria-label="Look only in apps" title="Apps">
-          <i class="frost" aria-hidden="true"></i>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="3" width="5.5" height="5.5" rx="1.6"/><rect x="11.5" y="3" width="5.5" height="5.5" rx="1.6"/><rect x="3" y="11.5" width="5.5" height="5.5" rx="1.6"/><rect x="11.5" y="11.5" width="5.5" height="5.5" rx="1.6"/></svg>
-        </button>
-        <button class="glass orb" type="button" data-kind="documents" aria-label="Look only in documents" title="Documents">
-          <i class="frost" aria-hidden="true"></i>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.5 2.75h6l3.75 3.75v10a.75.75 0 0 1-.75.75h-9a.75.75 0 0 1-.75-.75V3.5a.75.75 0 0 1 .75-.75z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M11.25 3v3.5h3.75M7.5 10.5h5M7.5 13.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-        </button>
-        <button class="glass orb" type="button" data-kind="folders" aria-label="Look only in folders" title="Folders">
-          <i class="frost" aria-hidden="true"></i>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.75 5.5c0-.83.67-1.5 1.5-1.5h3.4l1.6 1.75h6.5c.83 0 1.5.67 1.5 1.5v7.25c0 .83-.67 1.5-1.5 1.5H4.25c-.83 0-1.5-.67-1.5-1.5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-        </button>
-        <button class="glass orb" type="button" id="more" aria-label="Fetch bar menu" aria-haspopup="menu" aria-expanded="false" title="More">
-          <i class="frost" aria-hidden="true"></i>
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="5" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="15" cy="10" r="1.6"/></svg>
-        </button>
       </div>
     </div>
   </div>

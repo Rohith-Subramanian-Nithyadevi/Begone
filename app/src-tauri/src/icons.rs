@@ -113,7 +113,13 @@ fn draw(id: &str) -> Option<Vec<u8>> {
     }
     let side = SIDE as i32;
     unsafe {
-        let path = HSTRING::from(format!("shell:AppsFolder\\{id}"));
+        let path = HSTRING::from(if let Some(file) = id.strip_prefix(crate::system::SHORTCUT_ID) {
+            file.to_string()
+        } else if let Some((exe, _)) = crate::system::profile_parts(id) {
+            exe.to_string()
+        } else {
+            format!("shell:AppsFolder\\{id}")
+        });
         let item: IShellItemImageFactory = SHCreateItemFromParsingName(&path, None).ok()?;
         let hbm = item
             .GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)

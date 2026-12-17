@@ -334,8 +334,289 @@ pub fn open_path(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Open a Start menu app by its app ID (works for Store apps too).
+/// App ids that stand for a shortcut file rather than a Start menu entry
+/// start with this, followed by the shortcut's full path.
+pub const SHORTCUT_ID: &str = "lnk:";
+
+/// Shortcuts on the desktop and in the Start menu folders, as (name, path).
+/// These include what `Get-StartApps` misses, such as the shortcuts Chrome
+/// makes for each profile and for sites opened as apps.
+pub fn shortcut_apps() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (dir, depth) in shortcut_folders() {
+        collect_shortcuts(&dir, depth, &mut seen, &mut out);
+    }
+    out
+}
+
+fn collect_shortcuts(
+    dir: &Path,
+    depth: u32,
+    seen: &mut std::collections::HashSet<String>,
+    out: &mut Vec<(String, String)>,
+) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else { continue };
+        if kind.is_dir() {
+            if depth > 0 {
+                collect_shortcuts(&path, depth - 1, seen, out);
+            }
+            continue;
+        }
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !matches!(ext.as_str(), "lnk" | "url" | "appref-ms") {
+            continue;
+        }
+        let Some(name) = path.file_stem().map(|s| s.to_string_lossy().trim().to_string()) else {
+            continue;
+        };
+        let low = name.to_lowercase();
+        if name.is_empty() || low.starts_with("uninstall") || !seen.insert(low) {
+            continue;
+        }
+        out.push((name, path.display().to_string()));
+    }
+}
+
+fn shortcut_folders() -> Vec<(std::path::PathBuf, u32)> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Com::CoTaskMemFree;
+        use windows::Win32::UI::Shell::{
+            SHGetKnownFolderPath, FOLDERID_CommonStartMenu, FOLDERID_Desktop,
+            FOLDERID_PublicDesktop, FOLDERID_StartMenu, KF_FLAG_DEFAULT,
+        };
+        let mut dirs = Vec::new();
+        for (id, depth) in [
+            (&FOLDERID_Desktop, 1),
+            (&FOLDERID_PublicDesktop, 1),
+            (&FOLDERID_StartMenu, 4),
+            (&FOLDERID_CommonStartMenu, 4),
+        ] {
+            // SAFETY: Windows allocates the path; it's copied, then freed once.
+            unsafe {
+                if let Ok(p) = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) {
+                    if let Ok(s) = p.to_string() {
+                        dirs.push((std::path::PathBuf::from(s), depth));
+                    }
+                    CoTaskMemFree(Some(p.0 as *const _));
+                }
+            }
+        }
+        dirs
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// Files and folders you opened lately, from Windows' Recent items (what
+/// Quick Access and File Explorer's "Recent" list show), as (full path, when
+/// last opened in Unix seconds). Reads shortcuts, so call it off the main
+/// thread.
+pub fn recent_items() -> Vec<(String, u64)> {
+    #[cfg(windows)]
+    {
+        use windows::core::{Interface, HSTRING, PWSTR};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, STGM_READ,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let Some(dir) = std::env::var_os("APPDATA")
+            .map(|a| std::path::PathBuf::from(a).join(r"Microsoft\Windows\Recent"))
+        else {
+            return Vec::new();
+        };
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        // SAFETY: COM is started for this thread; each shortcut object is
+        // used and dropped here, and the buffer outlives the call writing it.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let Ok(link) = CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            else {
+                return Vec::new();
+            };
+            let Ok(file) = link.cast::<IPersistFile>() else {
+                return Vec::new();
+            };
+            for entry in read.flatten() {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+                {
+                    continue;
+                }
+                let Some(when) = entry
+                    .metadata()
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                else {
+                    continue;
+                };
+                if file.Load(&HSTRING::from(path.as_os_str()), STGM_READ).is_err() {
+                    continue;
+                }
+                let mut buf = [0u16; 1024];
+                if link
+                    .GetPath(&mut buf, std::ptr::null_mut(), 0)
+                    .is_err()
+                {
+                    continue;
+                }
+                let target = PWSTR(buf.as_mut_ptr()).to_string().unwrap_or_default();
+                if target.len() > 3 {
+                    out.push((target, when));
+                }
+            }
+        }
+        out
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+/// App ids that open a browser in one of its profiles start with this,
+/// followed by the browser's program, `|`, and the profile's folder name.
+pub const PROFILE_ID: &str = "profile:";
+
+/// Chromium browsers: their name, profile data folder under %LOCALAPPDATA%,
+/// and where their program may be.
+const BROWSERS: &[(&str, &str, &[&str])] = &[
+    (
+        "Chrome",
+        r"Google\Chrome\User Data",
+        &[
+            r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+            r"%ProgramFiles%\Google\Chrome\Application\chrome.exe",
+            r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe",
+        ],
+    ),
+    (
+        "Edge",
+        r"Microsoft\Edge\User Data",
+        &[
+            r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe",
+            r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe",
+        ],
+    ),
+    (
+        "Brave",
+        r"BraveSoftware\Brave-Browser\User Data",
+        &[
+            r"%ProgramFiles%\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ],
+    ),
+    (
+        "Helium",
+        r"imput\Helium\User Data",
+        &[r"%LOCALAPPDATA%\imput\Helium\Application\chrome.exe"],
+    ),
+    (
+        "Vivaldi",
+        r"Vivaldi\User Data",
+        &[r"%LOCALAPPDATA%\Vivaldi\Application\vivaldi.exe"],
+    ),
+];
+
+fn expand(path: &str) -> std::path::PathBuf {
+    let mut out = path.to_string();
+    for var in ["LOCALAPPDATA", "ProgramFiles(x86)", "ProgramFiles"] {
+        let key = format!("%{var}%");
+        if out.contains(&key) {
+            out = out.replace(&key, &std::env::var(var).unwrap_or_default());
+        }
+    }
+    std::path::PathBuf::from(out)
+}
+
+/// The profiles in a Chromium browser's `Local State`, as (folder, name),
+/// in the order the browser lists them.
+pub fn parse_profiles(local_state: &str) -> Vec<(String, String)> {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(local_state) else {
+        return Vec::new();
+    };
+    let order: Vec<String> = v["profile"]["profiles_order"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|s| s.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let Some(cache) = v["profile"]["info_cache"].as_object() else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = cache
+        .iter()
+        .filter_map(|(dir, p)| {
+            let name = p["name"].as_str().or(p["shortcut_name"].as_str())?.trim();
+            (!name.is_empty()).then(|| (dir.clone(), name.to_string()))
+        })
+        .collect();
+    out.sort_by_key(|(dir, _)| order.iter().position(|o| o == dir).unwrap_or(usize::MAX));
+    out
+}
+
+/// One entry per profile, like "Work – Chrome", for each Chromium browser
+/// with more than one profile (with one, the browser's own entry opens it).
+/// Returns (name, id).
+pub fn browser_profiles() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let local = expand("%LOCALAPPDATA%");
+    for (browser, data, exes) in BROWSERS {
+        let Some(exe) = exes.iter().map(|e| expand(e)).find(|e| e.is_file()) else {
+            continue;
+        };
+        let Ok(text) = std::fs::read_to_string(local.join(data).join("Local State")) else {
+            continue;
+        };
+        let profiles = parse_profiles(&text);
+        if profiles.len() < 2 {
+            continue;
+        }
+        for (dir, name) in profiles {
+            out.push((
+                format!("{name} \u{2013} {browser}"),
+                format!("{PROFILE_ID}{}|{dir}", exe.display()),
+            ));
+        }
+    }
+    out
+}
+
+/// A profile id's browser program and profile folder.
+pub fn profile_parts(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix(PROFILE_ID)?.split_once('|')
+}
+
+/// Open a Start menu app by its app ID (works for Store apps too), a
+/// shortcut file by its `lnk:` id, or a browser profile by its `profile:` id.
 pub fn open_app(id: &str) -> Result<(), String> {
+    if let Some(path) = id.strip_prefix(SHORTCUT_ID) {
+        return open_path(Path::new(path));
+    }
+    if let Some((exe, dir)) = profile_parts(id) {
+        return Command::new(exe)
+            .arg(format!("--profile-directory={dir}"))
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Couldn't open that profile: {e}"));
+    }
     #[cfg(windows)]
     {
         Command::new("explorer.exe")
@@ -508,4 +789,35 @@ pub fn bmp_bytes(w: i32, h: i32, bytes_per_pixel: u16, pixels: &[u8]) -> Vec<u8>
 pub fn screen_bmp(rect: (i32, i32, i32, i32), path: &Path) -> Result<(), String> {
     let ((_, _, w, h), pixels) = screen_pixels(rect)?;
     std::fs::write(path, bmp_bytes(w, h, 4, &pixels)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    #[test]
+    fn profiles_come_out_named_and_in_the_browsers_order() {
+        let state = r#"{"profile":{"profiles_order":["Profile 2","Default"],
+            "info_cache":{"Default":{"name":"Personal"},"Profile 2":{"name":"Work"},"Profile 3":{"name":" "}}}}"#;
+        assert_eq!(
+            parse_profiles(state),
+            vec![("Profile 2".into(), "Work".into()), ("Default".into(), "Personal".into())]
+        );
+        assert!(parse_profiles("not json").is_empty());
+        assert_eq!(profile_parts("profile:C:/b/chrome.exe|Profile 2"), Some(("C:/b/chrome.exe", "Profile 2")));
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    #[test]
+    #[ignore = "reads this PC's Recent items"]
+    fn recent_items_are_quick() {
+        let t = std::time::Instant::now();
+        let items = super::recent_items();
+        eprintln!("recent: {} items in {:?}", items.len(), t.elapsed());
+        for (p, _) in items.iter().take(5) {
+            eprintln!("  {p}");
+        }
+    }
 }

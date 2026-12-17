@@ -797,13 +797,35 @@ fn search_roots() -> Vec<String> {
     roots
 }
 
+/// Start menu apps, plus shortcuts the Start menu list leaves out (on the
+/// desktop, and Chrome's profile and site shortcuts), each name once.
 fn start_menu_apps() -> Vec<search::App> {
-    system::powershell(
+    let shortcuts = std::thread::spawn(|| {
+        let mut all = system::browser_profiles();
+        all.extend(
+            system::shortcut_apps()
+                .into_iter()
+                .map(|(name, path)| (name, format!("{}{path}", system::SHORTCUT_ID))),
+        );
+        all
+    });
+    let mut apps: Vec<search::App> = system::powershell(
         "ConvertTo-Json -InputObject @(Get-StartApps | Select-Object Name, AppID) -Compress",
     )
     .ok()
     .and_then(|j| serde_json::from_str(&j).ok())
-    .unwrap_or_default()
+    .unwrap_or_default();
+    let mut names: std::collections::HashSet<String> =
+        apps.iter().map(|a| a.name.trim().to_lowercase()).collect();
+    let mut added = 0;
+    for (name, id) in shortcuts.join().unwrap_or_default() {
+        if names.insert(name.to_lowercase()) {
+            apps.push(search::App { name, id });
+            added += 1;
+        }
+    }
+    log_line(&format!("apps: {} listed, {added} from shortcuts and browser profiles", apps.len()));
+    apps
 }
 
 #[tauri::command]
@@ -1132,6 +1154,14 @@ fn bar_fit(app: tauri::AppHandle, height: f64) -> Option<bar::Fit> {
     app.get_webview_window("bar").map(|w| bar::fit(&w, height))
 }
 
+/// The bar's page turns the live glass on (faded in) or off (about to fade).
+#[tauri::command]
+fn bar_glass(app: tauri::AppHandle, on: bool) {
+    if let Some(w) = app.get_webview_window("bar") {
+        bar::glass(&w, on);
+    }
+}
+
 /// The bar's page finished fading the bar out, so the window can go.
 #[tauri::command]
 fn bar_out_done(app: tauri::AppHandle, gen: u64) {
@@ -1181,14 +1211,6 @@ fn bar_zoom(app: tauri::AppHandle, zoom: f64) -> f64 {
     app.get_webview_window("bar")
         .map(|w| bar::set_zoom(&w, zoom))
         .unwrap_or(1.0)
-}
-
-/// The bar's page names its visible pieces, so the window is cut to them.
-#[tauri::command]
-fn bar_shape(app: tauri::AppHandle, pieces: Vec<bar::Piece>) {
-    if let Some(w) = app.get_webview_window("bar") {
-        bar::shape(&w, &pieces);
-    }
 }
 
 /// From the bar's menu: open Begone's window, on a screen if named.
@@ -1492,8 +1514,8 @@ fn main() {
             bar_show,
             bar_dismiss,
             bar_fit,
-            bar_shape,
             bar_out_done,
+            bar_glass,
             bar_in_ready,
             bar_state,
             bar_resize,
