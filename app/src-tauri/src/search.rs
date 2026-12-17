@@ -488,6 +488,83 @@ impl Default for Status {
 }
 
 static INDEX: RwLock<Vec<Volume>> = RwLock::new(Vec::new());
+
+// ---------------------------------------------------------------- recent
+
+/// Files and folders opened lately, by lower-case name: each one's lower-case
+/// path and when it was opened (Unix seconds). Searching by name first keeps
+/// the check cheap: a path is built only for an entry whose name matches.
+type RecentMap = HashMap<String, Vec<(String, u64)>>;
+static RECENT: RwLock<Option<(Instant, std::sync::Arc<RecentMap>)>> = RwLock::new(None);
+static RECENT_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How long a read of the Recent items is used before it's read again (in
+/// the background, so a search never waits for it after the first).
+const RECENT_FOR: Duration = Duration::from_secs(15);
+
+fn recent_map(items: Vec<(String, u64)>) -> RecentMap {
+    let mut map: RecentMap = HashMap::new();
+    for (path, when) in items {
+        let low = path.to_lowercase();
+        let low = low.trim_end_matches(['\\', '/']).to_string();
+        let Some(name) = low.rsplit(['\\', '/']).next().filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        let list = map.entry(name.to_string()).or_default();
+        match list.iter_mut().find(|(p, _)| *p == low) {
+            Some(seen) => seen.1 = seen.1.max(when),
+            None => list.push((low, when)),
+        }
+    }
+    map
+}
+
+#[cfg(not(test))]
+fn recent() -> std::sync::Arc<RecentMap> {
+    let current = RECENT.read().unwrap().clone();
+    match current {
+        None => {
+            let m = std::sync::Arc::new(recent_map(crate::system::recent_items()));
+            *RECENT.write().unwrap() = Some((Instant::now(), m.clone()));
+            m
+        }
+        Some((at, m)) => {
+            if at.elapsed() > RECENT_FOR
+                && !RECENT_BUSY.swap(true, std::sync::atomic::Ordering::SeqCst)
+            {
+                std::thread::spawn(|| {
+                    let fresh = std::sync::Arc::new(recent_map(crate::system::recent_items()));
+                    *RECENT.write().unwrap() = Some((Instant::now(), fresh));
+                    RECENT_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+                });
+            }
+            m
+        }
+    }
+}
+
+/// Tests set the Recent items themselves.
+#[cfg(test)]
+fn recent() -> std::sync::Arc<RecentMap> {
+    let _ = (&RECENT_BUSY, RECENT_FOR);
+    RECENT
+        .read()
+        .unwrap()
+        .as_ref()
+        .map(|r| r.1.clone())
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+pub fn set_recent(items: Vec<(String, u64)>) {
+    *RECENT.write().unwrap() = Some((Instant::now(), std::sync::Arc::new(recent_map(items))));
+}
+
+/// When the entry at `path` (named `low`) was last opened, if it's recent.
+fn opened(recent: &RecentMap, low: &str, path: impl FnOnce() -> Option<String>) -> Option<u64> {
+    let list = recent.get(low)?;
+    let p = path()?.to_lowercase();
+    list.iter().find(|(q, _)| *q == p).map(|(_, t)| *t)
+}
 static APPS: RwLock<Vec<App>> = RwLock::new(Vec::new());
 static STATUS: Mutex<Option<Status>> = Mutex::new(None);
 static JOURNAL_THREAD: std::sync::Once = std::sync::Once::new();
@@ -530,6 +607,10 @@ pub fn start(
         s.error = None;
         s.drives = roots.clone();
     }
+    // Read the Recent items now, so the first search doesn't wait for them.
+    std::thread::spawn(|| {
+        let _ = recent();
+    });
     std::thread::spawn(move || {
         let apps = std::thread::spawn(load_apps);
         let started = Instant::now();
@@ -1146,6 +1227,9 @@ pub struct Hit {
     pub size: Option<u64>,
     /// Unix seconds.
     pub modified: Option<u64>,
+    /// When you last opened it, in Unix seconds, if it's in Windows' Recent
+    /// items. Such hits come first, the latest first.
+    pub opened: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1206,8 +1290,12 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
         Vec::new()
     };
 
+    let recent = recent();
+    let now = now_secs();
     let index = INDEX.read().unwrap();
-    // (score, volume, entry)
+    // (score, volume, entry). Recently opened entries score below 1 << 20
+    // (minutes since opened), every other one at or above it, so they come
+    // first, the latest first.
     let mut found: Vec<(u64, u32, u32)> = index
         .iter()
         .enumerate()
@@ -1236,6 +1324,9 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
                         score += 2 << 40;
                     }
                     score += (e.low_len as u64) << 20;
+                    if let Some(t) = opened(&recent, low, || v.path(i as u32)) {
+                        score = (now.saturating_sub(t) / 60).min((1 << 20) - 1);
+                    }
                     Some((score, vi as u32, i as u32))
                 })
                 .collect::<Vec<_>>()
@@ -1261,7 +1352,9 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
             .parent()
             .map(|p| p.display().to_string())
             .unwrap_or_default();
+        let when = opened(&recent, v.low(e), || Some(path.clone()));
         hits.push(Hit {
+            opened: when,
             name: v.name(e).to_string(),
             dir: e.flags & DIR != 0,
             kind: kind_of(v.low(e), e.flags & DIR != 0),
@@ -2131,6 +2224,19 @@ mod tests {
         assert_eq!(main.hits[0].size, Some(1));
         assert!(known_app("Contoso.Report!App"));
         assert!(!known_app("calc.exe"));
+
+        // Opened lately: comes first, ahead of better name matches, the
+        // latest first, and says when it was opened.
+        let js = format!("{root}Projects\\begone\\node_modules\\report\\report.js");
+        let folder = format!("{root}Projects\\begone\\node_modules\\report\\");
+        let now = now_secs();
+        set_recent(vec![(js.clone(), now - 600), (folder, now - 60)]);
+        let r = search("report", Kind::All, 20);
+        let names: Vec<_> = r.hits.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names[..3], ["report", "report.js", "Report 2026.pdf"]);
+        assert_eq!(r.hits[1].opened, Some(now - 600));
+        assert_eq!(r.hits[2].opened, None);
+        set_recent(Vec::new());
         let _ = fs::remove_dir_all(&d);
     }
 

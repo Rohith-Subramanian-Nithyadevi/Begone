@@ -1,60 +1,63 @@
-/* Fetch bar: a frosted glass pill with four round buttons beside it, that
- * rests on the desktop or pops up over everything. Typing turns the pill into
- * a panel of results, grouped by kind, with chips to look in one kind only.
+/* Fetch bar: one glass bar, like a launcher. Typing opens results below it,
+ * grouped by kind, with chips to look in one kind only.
  *
- * Windows gives this kind of window no blur of its own, so Begone hands the
- * page a small picture of the screen behind the bar. Each piece of glass
- * shows that picture, blurred and lined up with the screen (see paintGlass()
- * in bar.js), under a thin tint and a bright rim. The window is cut to the
- * pieces and their shadows (see shape()), so nothing of a box shows.
+ * The window is exactly the bar. Windows rounds its corners and blurs
+ * whatever is behind it, live (acrylic), so the glass follows the screen as
+ * it scrolls and changes. The page adds only a thin rim.
+ *
+ * Windows draws that blur where a CSS fade can't reach it, so the bar fades
+ * in and out on a solid tint, and the tint clears to glass once the blur is
+ * on (body.glass-on). Without the blur (body.no-blur) the tint stays solid.
+ * Colours follow Windows' light or dark mode.
  */
 
 :root {
+  color-scheme: dark;
   --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --accent: #4f68e8;
+  --radius: 8px; /* Windows' own corner, which cuts the window */
+
+  --ink: #f5f5f7;
+  --ink-2: rgba(245, 245, 247, 0.6);
+  --ink-3: rgba(245, 245, 247, 0.38);
+  --accent: #0a84ff;
   --accent-ink: #ffffff;
+
+  --tint-glass: rgba(30, 30, 32, 0.22);
+  --tint-solid: rgba(38, 38, 40, 0.97);
+  --rim: rgba(255, 255, 255, 0.13);
+  --line: rgba(255, 255, 255, 0.08);
+  --chip: rgba(255, 255, 255, 0.08);
+  --chip-rim: rgba(255, 255, 255, 0.1);
+  --sel: var(--accent);
+  --sel-ink: #ffffff;
+  --hover: rgba(255, 255, 255, 0.08);
+  --tag: rgba(255, 255, 255, 0.12);
+  --tag-ink: var(--ink);
 }
 
-/* On a light screen: dark text on milky glass. */
-body.light {
-  color-scheme: light;
-  --ink: #16181d;
-  --ink-2: rgba(22, 24, 29, 0.58);
-  --ink-3: rgba(22, 24, 29, 0.38);
-  --tint: rgba(255, 255, 255, 0.46);
-  --tint-solid: rgba(246, 247, 250, 0.94);
-  --rim: rgba(255, 255, 255, 0.62);
-  --hi: rgba(255, 255, 255, 0.9);
-  --line: rgba(22, 24, 29, 0.09);
-  --chip: rgba(255, 255, 255, 0.52);
-  --chip-rim: rgba(255, 255, 255, 0.7);
-  --sel: rgba(79, 104, 232, 0.15);
-  --tag: rgba(79, 104, 232, 0.14);
-  --tag-ink: #3a52cf;
-  --shadow: 0 12px 30px -14px rgba(16, 20, 40, 0.42), 0 1px 3px rgba(16, 20, 40, 0.14);
-}
-
-/* On a dark screen: light text on smoky glass. */
-body.dark {
-  color-scheme: dark;
-  --ink: #f4f5f8;
-  --ink-2: rgba(244, 245, 248, 0.62);
-  --ink-3: rgba(244, 245, 248, 0.4);
-  --tint: rgba(34, 37, 46, 0.4);
-  --tint-solid: rgba(30, 33, 41, 0.94);
-  --rim: rgba(255, 255, 255, 0.16);
-  --hi: rgba(255, 255, 255, 0.24);
-  --line: rgba(255, 255, 255, 0.1);
-  --chip: rgba(255, 255, 255, 0.1);
-  --chip-rim: rgba(255, 255, 255, 0.14);
-  --sel: rgba(132, 152, 255, 0.24);
-  --tag: rgba(132, 152, 255, 0.22);
-  --tag-ink: #c3ceff;
-  --shadow: 0 12px 30px -14px rgba(0, 0, 0, 0.6), 0 1px 3px rgba(0, 0, 0, 0.3);
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --ink: #1d1d1f;
+    --ink-2: rgba(29, 29, 31, 0.6);
+    --ink-3: rgba(29, 29, 31, 0.38);
+    --accent: #007aff;
+    --tint-glass: rgba(248, 248, 250, 0.3);
+    --tint-solid: rgba(244, 244, 246, 0.97);
+    --rim: rgba(0, 0, 0, 0.1);
+    --line: rgba(0, 0, 0, 0.08);
+    --chip: rgba(0, 0, 0, 0.05);
+    --chip-rim: rgba(0, 0, 0, 0.06);
+    --hover: rgba(0, 0, 0, 0.05);
+    --tag: rgba(0, 0, 0, 0.07);
+  }
 }
 
 * { box-sizing: border-box; }
+
+/* No browser focus rings: the bar draws its own on chips and the menu. */
+:focus { outline: none; }
 
 html, body {
   margin: 0;
@@ -67,11 +70,9 @@ html, body {
   user-select: none;
 }
 
-/* The window holds the bar with room around it for the shadows:
- * 12 px above, 28 px below and 18 px at the sides. */
+/* The window is the bar, edge to edge. */
 .shell {
   position: relative;
-  padding: 12px 18px 28px;
 }
 
 .row {
@@ -86,40 +87,28 @@ html, body {
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  box-shadow: var(--shadow);
 }
 
-/* The blurred picture of the screen behind. It reaches well past the
- * piece, so the blur never fades at the piece's edges. */
-.frost {
-  position: absolute;
-  inset: -90px;
-  z-index: -2;
-  background-repeat: no-repeat;
-  filter: blur(22px) saturate(1.7);
-  pointer-events: none;
-}
-
-/* The tint over it, the rim around it, and a bright line along the top. */
+/* The tint and a thin rim, following Windows' rounded corner. */
 .glass::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  border-radius: inherit;
-  background: var(--tint);
-  box-shadow: inset 0 0 0 1px var(--rim), inset 0 1px 0 var(--hi);
+  border-radius: var(--radius);
+  background-color: var(--tint-solid);
+  box-shadow: inset 0 0 0 1px var(--rim);
+  transition: background-color 200ms ease;
   pointer-events: none;
 }
-body.no-frost .glass::after { background: var(--tint-solid); }
-body.no-frost .frost { display: none; }
+body.glass-on .glass::after { background-color: var(--tint-glass); }
 
 /* ---------------------------------------------------------------- the card */
 
 .card {
   flex: 1;
   min-width: 0;
-  border-radius: 28px;
+  border-radius: var(--radius);
   display: flex;
   flex-direction: column;
 }
@@ -129,7 +118,7 @@ body.no-frost .frost { display: none; }
   align-items: center;
   gap: 12px;
   height: 56px;
-  padding: 0 14px 0 20px;
+  padding: 0 16px 0 18px;
   cursor: grab;
 }
 .query:active { cursor: grabbing; }
@@ -149,7 +138,7 @@ body.no-frost .frost { display: none; }
   outline: none;
   background: transparent;
   color: var(--ink);
-  font: 400 21px/1 var(--display);
+  font: 300 22px/1 var(--display);
   letter-spacing: -0.01em;
   caret-color: var(--accent);
   user-select: text;
@@ -180,36 +169,13 @@ body.no-frost .frost { display: none; }
 }
 body.typing .keys { opacity: 0; }
 
-/* ---------------------------------------------------------------- the dock */
-
-.dock { display: flex; gap: 10px; flex: none; }
-
-.orb {
-  width: 56px;
-  height: 56px;
-  border: 0;
-  border-radius: 50%;
-  padding: 0;
-  display: grid;
-  place-items: center;
-  color: var(--ink);
-  background: transparent;
-  cursor: pointer;
-  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.orb svg { width: 20px; height: 20px; fill: currentColor; }
-.orb:hover { transform: translateY(-1px); }
-.orb:active { transform: scale(0.96); }
-.orb[aria-pressed="true"]::after { background: var(--sel); box-shadow: inset 0 0 0 1.5px var(--accent); }
-.orb:focus-visible, .chip:focus-visible, .tag:focus-visible, .menu button:focus-visible, .foot button:focus-visible {
+.chip:focus-visible, .tag:focus-visible, .menu button:focus-visible, .foot button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------- results */
 
-body.open .dock { display: none; }
-body.open .card { border-radius: 24px; }
 
 .body { border-top: 1px solid var(--line); }
 .body[hidden] { display: none; }
@@ -244,7 +210,7 @@ body.up .body[hidden] { display: none; }
 .chip[aria-selected="true"] {
   background: var(--accent);
   color: var(--accent-ink);
-  box-shadow: 0 2px 8px -3px rgba(79, 104, 232, 0.7);
+  box-shadow: none;
 }
 
 .list {
@@ -272,7 +238,9 @@ body.up .body[hidden] { display: none; }
   border-radius: 12px;
   cursor: default;
 }
-.item[aria-selected="true"] { background: var(--sel); }
+.item[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
+.item[aria-selected="true"] .sub, .item[aria-selected="true"] .when { color: rgba(255, 255, 255, 0.78); }
+.item[aria-selected="true"] .nm mark { text-decoration-color: rgba(255, 255, 255, 0.9); }
 
 .tile {
   width: 32px;
@@ -332,48 +300,47 @@ body.up .body[hidden] { display: none; }
   font: 500 14px/1.2 var(--ui);
   cursor: pointer;
 }
-.menu button:hover, .menu button:focus-visible { background: var(--sel); }
+.menu button:hover, .menu button:focus-visible { background: var(--hover); }
 
 /* ---------------------------------------------------------------- edges */
 
 /* Grab either end of the bar to make it wider or narrower. */
-/* Grips for resizing sit on the glass's own ends, since Windows shows
- * nothing outside the glass. */
 .edge {
   position: absolute;
-  top: 12px;
-  width: 8px;
+  top: 0;
+  width: 6px;
   height: 56px;
   z-index: 5;
   cursor: ew-resize;
 }
-.edge.left { left: 18px; }
-.edge.right { right: 18px; }
-body.up .edge { top: auto; bottom: 28px; }
+.edge.left { left: 0; }
+.edge.right { right: 0; }
+body.up .edge { top: auto; bottom: 0; }
 
 /* ---------------------------------------------------------------- motion */
 
-/* The bar waits invisible until Begone shows the window, then rises into
- * place once. Going away, it fades before the window is hidden. */
+/* The bar waits invisible until Begone uncloaks the window, then rises into
+ * place once, quickly, the way a launcher should. Going away, it fades
+ * faster than it came. */
 .shell {
   opacity: 0;
-  transform: translateY(-8px) scale(0.975);
+  transform: scale(0.985);
   transform-origin: 50% 40px;
-  transition: opacity 140ms ease-in, transform 160ms ease-in;
+  transition: opacity 110ms cubic-bezier(0.4, 0, 1, 1), transform 130ms cubic-bezier(0.4, 0, 1, 1);
+  will-change: opacity, transform;
 }
 body.in .shell {
   opacity: 1;
   transform: none;
-  transition: opacity 180ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: opacity 150ms cubic-bezier(0.2, 0.8, 0.2, 1), transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 body.rest-mode .shell { transform: none; }
-body.snap .shell, body.snap .shell * { transition: none !important; }
+body.snap .shell, body.snap .shell *, body.snap .glass::after { transition: none !important; }
 
-.body.fresh .list > *, .body.fresh .chips { animation: rise 200ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-@keyframes rise { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+.body.fresh .list > *, .body.fresh .chips { animation: rise 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes rise { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell, body.in .shell { transform: none; transition: opacity 120ms linear; }
+  .shell, body.in .shell { transform: none; transition: opacity 100ms linear; }
   .body.fresh .list > *, .body.fresh .chips { animation: none; }
-  .orb, .orb:hover, .orb:active { transform: none; transition: none; }
 }

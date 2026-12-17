@@ -8,7 +8,7 @@
 
   // In a browser without the app, sample answers so the screens can be seen.
   const demoInfo = {
-    onDesktop: false, onTop: false, shortcut: "Ctrl+Alt+Space", copilotKey: false, welcomed: false,
+    onDesktop: false, onTop: false, shortcut: "Super+Space", copilotKey: false, welcomed: false,
     startWithWindows: false, packaged: false, copilotSetting: "Search", copilotApp: null,
     shortcutActive: true, shortcutError: null, autoscan: false,
   };
@@ -56,6 +56,9 @@
     if (/^F\d{1,2}$/.test(e.code) || e.code === "Space") return e.code;
     return null;
   }
+  const DEFAULT_SHORTCUT = "Super+Space";
+  const pretty = (s) => s.split("+").map((k) => (k === "Super" ? "Win" : k)).join(" + ");
+
   function recordShortcut(btn) {
     recording = true;
     btn.textContent = "Press the keys…";
@@ -64,13 +67,13 @@
       if (e.key === "Escape") { stop(); return; }
       const key = keyName(e);
       if (!key) return; // still holding modifiers
-      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
       if (!mods.length || (mods.length === 1 && mods[0] === "Shift")) {
-        toast("Hold Ctrl or Alt with the key, so it doesn’t clash with typing.");
+        toast("Hold Win, Ctrl or Alt with the key, so it doesn’t clash with typing.");
         return;
       }
       stop();
-      save({ shortcut: [...mods, key].join("+") }, `The bar now opens with ${[...mods, key].join("+")}.`);
+      save({ shortcut: [...mods, key].join("+") }, `The bar now opens with ${pretty([...mods, key].join("+"))}.`);
     };
     const stop = () => { recording = false; document.removeEventListener("keydown", onKey, true); render(); };
     document.addEventListener("keydown", onKey, true);
@@ -82,14 +85,17 @@
     if (!info) return;
     const sc = info.shortcut;
     const scControl = h("span", { class: "sc" },
-      sc ? h("span", { class: "kbds" }, ...sc.split("+").map((k) => h("kbd", {}, k))) : h("span", { class: "fine" }, "Off"),
+      sc ? h("span", { class: "kbds" }, ...sc.split("+").map((k) => h("kbd", {}, k === "Super" ? "Win" : k))) : h("span", { class: "fine" }, "Off"),
       h("button", { class: "btn btn-sm", type: "button", onclick: (e) => recordShortcut(e.currentTarget) }, sc ? "Change" : "Set"),
+      sc !== DEFAULT_SHORTCUT ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => save({ shortcut: DEFAULT_SHORTCUT }, "The bar opens with Win + Space again.") }, "Use Win + Space") : null,
       sc ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => save({ shortcut: null }, "The shortcut is off.") }, "Turn off") : null);
     const rows = [
       row("Copilot key opens the bar",
         "While Begone is running, the Copilot key brings up the bar instead of Copilot. Turn this off to give the key back to Windows.",
         sw(info.copilotKey, "Copilot key opens the bar", (on) => save({ copilotKey: on }, on ? "Press the Copilot key to try it." : "The Copilot key is back to what Windows does."))),
-      row("Shortcut", info.shortcutError || "Works from any app while Begone is running.", scControl),
+      row("Shortcut", info.shortcutError || (sc === DEFAULT_SHORTCUT
+        ? "Works from any app while Begone is running. Win + Space normally switches keyboard language; while Begone runs, Win + Shift + Space still does."
+        : "Works from any app while Begone is running."), scControl),
       row("Start Begone when I sign in",
         info.packaged
           ? "Turn this on in Windows Settings, under Apps, then Startup."
