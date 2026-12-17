@@ -57,27 +57,141 @@
         <p class="hero-lede">Begone can. It works out which app made each one, says in plain words why it can go, and keeps everything it moves until you decide.</p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="#get">Get Begone</a>
-          <a class="btn btn-quiet" href="#demo">Try it on an example drive</a>
+          <button class="btn btn-quiet" id="hero-try-btn" type="button">Try it on an example drive</button>
         </div>
       </div>
 
-      <div class="fog-wrap">
-        <div class="fog" id="fog" role="group" aria-label="Example folders. Choose one to read what Begone says about it.">
-          <div class="scan" aria-hidden="true"></div>
-        </div>
-        <div class="reason-card" id="reason-card" role="status" aria-live="polite" hidden>
-          <div class="rc-row">
-            <span class="kind" id="rc-kind"></span>
-            <span class="rc-size" id="rc-size"></span>
+      <div class="hero-app-wrap">
+        <div class="app-window" id="app-window" role="region" aria-label="Begone interactive example drive">
+          <!-- 1. Window Header Bar -->
+          <div class="aw-head">
+            <div class="aw-head-left">
+              <div class="aw-traffic" aria-hidden="true">
+                <span class="aw-dot aw-dot-close">
+                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
+                    <line x1="1.75" y1="1.75" x2="6.25" y2="6.25"></line>
+                    <line x1="6.25" y1="1.75" x2="1.75" y2="6.25"></line>
+                  </svg>
+                </span>
+                <span class="aw-dot aw-dot-min">
+                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
+                    <line x1="1.5" y1="4" x2="6.5" y2="4"></line>
+                  </svg>
+                </span>
+                <span class="aw-dot aw-dot-max">
+                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
+                    <line x1="4" y1="1.5" x2="4" y2="6.5"></line>
+                    <line x1="1.5" y1="4" x2="6.5" y2="4"></line>
+                  </svg>
+                </span>
+              </div>
+              <span class="aw-vdiv" aria-hidden="true"></span>
+              <span class="aw-title">Begone</span>
+              <span class="aw-sep" aria-hidden="true">&middot;</span>
+              <span class="aw-rust">Built in Rust</span>
+            </div>
+
+            <div class="aw-head-right">
+              <span class="aw-telemetry">
+                <span id="metric-speed" class="aw-telemetry-val">0.14s</span>
+                <span class="aw-sep" aria-hidden="true">&middot;</span>
+                <span id="metric-files">412,840 files</span>
+              </span>
+              <button id="rescan-btn" type="button" class="aw-rescan-btn" title="Run live 0.14s Rust rescan">
+                <svg id="rescan-icon" class="aw-rescan-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
+                  <polyline points="21 3 21 9 15 9"></polyline>
+                </svg>
+                <span>Rescan</span>
+              </button>
+            </div>
           </div>
-          <p class="rc-path" id="rc-path"></p>
-          <p class="rc-reason" id="rc-reason"></p>
-          <p class="rc-warn" id="rc-warn" hidden></p>
-          <div class="rc-foot" id="rc-foot">
-            <span class="sure">How sure <span class="meter"><span id="rc-meter"></span></span> <b id="rc-conf"></b></span>
+
+          <!-- 2. Instant Rust Search & Scan Bar -->
+          <div class="aw-search-bar">
+            <div class="aw-search-wrap">
+              <svg class="aw-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7.5"></circle>
+                <line x1="20.5" y1="20.5" x2="16.4" y2="16.4"></line>
+              </svg>
+              <input
+                id="aw-search-input"
+                type="text"
+                class="aw-search-input"
+                autocomplete="off"
+                spellcheck="false"
+                aria-label="Search indexed folders"
+                placeholder="Search 14 indexed folders (e.g. cache, steam, chrome, nvidia)..."
+              />
+              <div class="aw-search-meta">
+                <button id="aw-input-clear" type="button" class="aw-clear-icon-btn" aria-label="Clear search" hidden>
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="18" y1="6" x2="6" y2="18"></line>
+                    <line x1="6" y1="6" x2="18" y2="18"></line>
+                  </svg>
+                </button>
+                <span id="aw-search-count" class="aw-search-count">14 indexed</span>
+                <span class="aw-sep" aria-hidden="true">&middot;</span>
+                <span id="aw-search-latency" class="aw-search-latency">0.2 ms</span>
+                <kbd class="aw-kbd">&#8984;K</kbd>
+              </div>
+            </div>
+          </div>
+
+          <!-- 3. Folder List + Laser Scan Beam -->
+          <div class="aw-body">
+            <div id="aw-scan-beam" class="aw-scan-beam" aria-hidden="true"></div>
+            <div id="aw-folder-list" class="aw-folder-list"></div>
+
+            <div id="aw-index-hint" class="aw-index-hint">
+              <span id="aw-index-hint-text">Showing 5 of 14 indexed &middot; Search to filter all</span>
+              <button id="aw-show-all" type="button" class="aw-show-all-btn">Show all</button>
+            </div>
+
+            <div id="aw-empty-search" class="aw-empty-state" hidden>
+              <p class="aw-empty-title">No folders match <span id="aw-empty-query" class="aw-empty-query"></span></p>
+              <p class="aw-empty-sub">Try a quick filter from the indexed drive:</p>
+              <div class="aw-suggestions">
+                <button type="button" data-suggest="cache" class="aw-suggest-chip">cache</button>
+                <button type="button" data-suggest="NVIDIA" class="aw-suggest-chip">NVIDIA</button>
+                <button type="button" data-suggest="Steam" class="aw-suggest-chip">Steam</button>
+                <button type="button" data-suggest="Leftover" class="aw-suggest-chip">Leftover</button>
+                <button type="button" data-suggest="Chrome" class="aw-suggest-chip">Chrome</button>
+                <button type="button" data-suggest="Temp" class="aw-suggest-chip">Temp</button>
+              </div>
+              <button id="aw-clear-search" type="button" class="aw-clear-link">Clear search</button>
+            </div>
+
+            <div id="aw-clear-drive" class="aw-empty-state" hidden>
+              <div class="aw-clear-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 6L9 17l-5-5"></path>
+                </svg>
+              </div>
+              <h3 class="aw-clear-title">Drive is clear</h3>
+              <p class="aw-clear-desc">
+                <span id="aw-clear-gb" class="aw-clear-gb">12.46 GB</span> safely held until you decide. Nothing has been permanently deleted.
+              </p>
+              <button id="aw-restore-example" type="button" class="aw-restore-example-btn">Restore example drive</button>
+            </div>
+          </div>
+
+          <!-- 4. Bottom Safe Hold & Bulk Action Footer -->
+          <div class="aw-foot">
+            <div class="aw-hold-status">
+              <svg class="aw-hold-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="9 14 4 9 9 4"></polyline>
+                <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
+              </svg>
+              <span class="aw-hold-label">Safe Hold</span>
+              <span class="aw-sep" aria-hidden="true">&middot;</span>
+              <span id="aw-hold-summary" class="aw-hold-summary">0 B &middot; Reversible</span>
+              <button id="aw-restore-all" type="button" class="aw-restore-link" hidden>Restore all</button>
+            </div>
+            <button id="aw-sweep-all" type="button" class="aw-sweep-btn">Sweep all safe (12.46 GB)</button>
           </div>
         </div>
-        <p class="fog-note">Example folders. Choose one to read what Begone would say.</p>
+        <p class="hero-app-caption">Zero bloat. Written in Rust for instant indexing &mdash; click any folder or try a live sweep.</p>
       </div>
       </div>
     </section>

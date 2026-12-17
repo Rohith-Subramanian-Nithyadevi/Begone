@@ -61,157 +61,556 @@
 
   const gbText = gb => gb >= 1 ? gb.toFixed(1) + ' GB' : Math.round(gb * 1000) + ' MB';
 
-  /* ---------------- Hero: the fog of folders ---------------- */
+  /* ---------------- Hero: interactive Begone desktop app window ---------------- */
   (() => {
-    const fog = $('#fog');
-    const wrap = $('.fog-wrap');
-    const card = $('#reason-card');
-    if (!fog || !card) return;
+    const appWin = $('#app-window');
+    const folderListEl = $('#aw-folder-list');
+    if (!appWin || !folderListEl) return;
 
-    // Hand-placed so labels never collide: [id, x%, y%, far?]
-    const WIDE = [
-      ['oldgame', 13, 14], ['discord', 37, 10, 1], ['dx', 61, 15], ['installer', 86, 11, 1],
-      ['oldshooter', 23, 38], ['logs', 50, 35, 1], ['somegame', 77, 39],
-      ['temp', 9, 62, 1], ['store', 35, 63], ['pip', 62, 60, 1], ['crash', 88, 64],
-      ['office', 22, 87, 1], ['code', 50, 86], ['driverstore', 79, 88, 1],
-    ];
-    // Beside the headline on wide screens: three staggered columns
-    const SIDE = [
-      ['oldgame', 20, 8], ['discord', 50, 19, 1], ['dx', 80, 7],
-      ['oldshooter', 22, 31], ['logs', 52, 43, 1], ['somegame', 78, 30],
-      ['temp', 19, 55, 1], ['store', 50, 66], ['crash', 81, 54],
-      ['office', 22, 79, 1], ['code', 51, 91], ['installer', 80, 78, 1],
-    ];
-    const NARROW = [
-      ['oldgame', 28, 8], ['discord', 72, 15, 1],
-      ['somegame', 30, 27], ['dx', 70, 35],
-      ['installer', 28, 47, 1], ['oldshooter', 68, 55],
-      ['temp', 27, 66], ['logs', 72, 75, 1],
-      ['crash', 30, 86], ['office', 72, 94, 1],
-    ];
-
-    const planFor = w => w < 560 ? NARROW : w < 960 ? SIDE : WIDE;
-    let chips = [];
-    let current = null;
-
-    function layout() {
-      const plan = planFor(fog.clientWidth);
-      $$('.chip', fog).forEach(c => c.remove());
-      chips = plan.map(([id, x, y, far], i) => {
-        const f = FOLDERS[id];
-        const k = KINDS[f.kind];
-        const b = el('button', 'chip' + (far ? ' far' : '') + (f.kind === 'never' ? ' never' : ''));
-        b.type = 'button';
-        b.dataset.id = id;
-        b.style.setProperty('--x', x + '%');
-        b.style.setProperty('--y', y + '%');
-        b.style.setProperty('--c', k.c);
-        b.style.setProperty('--d', (7 + (i * 37) % 6) + 's');
-        b.style.setProperty('--dl', (-(i * 1.3) % 5) + 's');
-        b.style.setProperty('--dx', ((i % 3) - 1) * 7 + 'px');
-        b.style.setProperty('--dy', (i % 2 ? 8 : -8) + 'px');
-        b.setAttribute('aria-label', f.label + ': ' + k.name);
-        b.append(el('span', 'chip-name', f.label));
-        if (f.gb) b.append(el('span', 'chip-size', gbText(f.gb)));
-        b.addEventListener('click', () => show(id, b, true));
-        b.addEventListener('focus', () => show(id, b));
-        b.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') show(id, b); });
-        fog.append(b);
-        return b;
-      });
-    }
-
-    function place(chip) {
-      if (getComputedStyle(card).position !== 'absolute') return;
-      const wr = wrap.getBoundingClientRect();
-      const cr = chip.getBoundingClientRect();
-      const w = card.offsetWidth, h = card.offsetHeight;
-      const pad = 12;
-      let left = cr.left - wr.left + cr.width / 2 - w / 2;
-      left = Math.max(pad, Math.min(left, wr.width - w - pad));
-      // below the chip if there's room inside the field, else above it
-      let top = cr.bottom - wr.top + 12;
-      if (top + h > fog.offsetTop + fog.offsetHeight + 40) top = cr.top - wr.top - h - 12;
-      top = Math.max(0, top);
-      card.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-    }
-
-    function show(id, chip) {
-      if (!chip.classList.contains('known')) return;
-      const f = FOLDERS[id];
-      const k = KINDS[f.kind];
-      chips.forEach(c => c.classList.toggle('on', c === chip));
-      current = chip;
-      card.style.setProperty('--c', k.c);
-      const kind = $('#rc-kind');
-      kind.textContent = k.name;
-      kind.style.setProperty('--c', k.c);
-      $('#rc-size').textContent = f.gb ? gbText(f.gb) : '';
-      $('#rc-path').textContent = f.path;
-      $('#rc-reason').textContent = f.reason;
-      const warn = $('#rc-warn');
-      warn.hidden = !f.warn;
-      warn.textContent = f.warn || '';
-      $('#rc-foot').hidden = !f.conf;
-      if (f.conf) {
-        $('#rc-conf').textContent = f.conf + '%';
-        const m = $('#rc-meter');
-        m.style.setProperty('--c', k.c);
-        m.style.setProperty('--v', f.conf + '%');
+    const INITIAL_FOLDERS = [
+      {
+        id: 'oldgame',
+        name: 'OldGame',
+        path: 'C:\\Users\\you\\AppData\\Local\\OldGame',
+        category: 'Leftover',
+        tone: 'amber',
+        sizeMB: 2300,
+        sizeLabel: '2.30 GB',
+        confidence: 85,
+        verdict: 'No installed app matches “OldGame”. Nothing inside has changed in 1 year 4 months. 2.30 GB across 412 files.'
+      },
+      {
+        id: 'dxcache',
+        name: 'NVIDIA\\DXCache',
+        path: 'C:\\Users\\you\\AppData\\Local\\NVIDIA\\DXCache',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 840,
+        sizeLabel: '840 MB',
+        confidence: 98,
+        verdict: 'Compiled DirectX shader cache. NVIDIA automatically rebuilds shaders on next launch.'
+      },
+      {
+        id: 'codedata',
+        name: 'Code\\CachedData',
+        path: 'C:\\Users\\you\\AppData\\Roaming\\Code\\CachedData',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 540,
+        sizeLabel: '540 MB',
+        confidence: 96,
+        verdict: 'Old VS Code V8 bytecode caches from previous versions that are no longer loaded.'
+      },
+      {
+        id: 'crashpad',
+        name: 'SomeEditor\\crashpad',
+        path: 'C:\\Users\\you\\AppData\\Local\\SomeEditor\\crashpad',
+        category: 'Crash logs',
+        tone: 'teal',
+        sizeMB: 460,
+        sizeLabel: '460 MB',
+        confidence: 99,
+        verdict: '19 crash dump reports from older sessions. Safe to clear; does not affect projects.'
+      },
+      {
+        id: 'storeapp',
+        name: 'Packages\\SomeStoreApp',
+        path: 'C:\\Users\\you\\AppData\\Local\\Packages\\SomeStoreApp',
+        category: 'Leftover',
+        tone: 'amber',
+        sizeMB: 310,
+        sizeLabel: '310 MB',
+        confidence: 88,
+        verdict: 'Store package data left behind after the app was removed 9 months ago.'
+      },
+      {
+        id: 'steamshader',
+        name: 'Steam\\steamapps\\shadercache',
+        path: 'C:\\Program Files (x86)\\Steam\\steamapps\\shadercache',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 1420,
+        sizeLabel: '1.42 GB',
+        confidence: 97,
+        verdict: 'Pre-compiled Vulkan and DirectX shaders for uninstalled or updated Steam titles.'
+      },
+      {
+        id: 'chromecache',
+        name: 'Google\\Chrome\\User Data\\Default\\Cache',
+        path: 'C:\\Users\\you\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Cache',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 690,
+        sizeLabel: '690 MB',
+        confidence: 99,
+        verdict: 'Temporary web images and scripts cached by Chrome. Rebuilds automatically.'
+      },
+      {
+        id: 'discordcache',
+        name: 'Discord\\Cache\\Cache_Data',
+        path: 'C:\\Users\\you\\AppData\\Roaming\\Discord\\Cache\\Cache_Data',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 415,
+        sizeLabel: '415 MB',
+        confidence: 99,
+        verdict: 'Cached images, avatars, and media previews from Discord channels.'
+      },
+      {
+        id: 'installercache',
+        name: 'Temp\\InstallerCache',
+        path: 'C:\\Users\\you\\AppData\\Local\\Temp\\InstallerCache',
+        category: 'Temp',
+        tone: 'amber',
+        sizeMB: 1180,
+        sizeLabel: '1.18 GB',
+        confidence: 95,
+        verdict: 'Extracted MSI and setup files left behind by completed software installers.'
+      },
+      {
+        id: 'npmcache',
+        name: 'npm-cache\\_cacache',
+        path: 'C:\\Users\\you\\AppData\\Local\\npm-cache\\_cacache',
+        category: 'Build cache',
+        tone: 'teal',
+        sizeMB: 920,
+        sizeLabel: '920 MB',
+        confidence: 97,
+        verdict: 'Downloaded Node.js package tarballs cached locally by npm.'
+      },
+      {
+        id: 'cargocache',
+        name: 'cargo\\registry\\cache',
+        path: 'C:\\Users\\you\\.cargo\\registry\\cache',
+        category: 'Build cache',
+        tone: 'teal',
+        sizeMB: 640,
+        sizeLabel: '640 MB',
+        confidence: 94,
+        verdict: 'Compressed Rust crate archives. Cargo re-downloads any needed crate on build.'
+      },
+      {
+        id: 'adobecache',
+        name: 'Adobe\\Common\\Media Cache Files',
+        path: 'C:\\Users\\you\\AppData\\Roaming\\Adobe\\Common\\Media Cache Files',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 1850,
+        sizeLabel: '1.85 GB',
+        confidence: 96,
+        verdict: 'Peak files and conformed audio previews from closed video timelines.'
+      },
+      {
+        id: 'spotifydata',
+        name: 'Spotify\\Data',
+        path: 'C:\\Users\\you\\AppData\\Local\\Spotify\\Data',
+        category: 'Cache',
+        tone: 'teal',
+        sizeMB: 510,
+        sizeLabel: '510 MB',
+        confidence: 98,
+        verdict: 'Offline stream cache for recently played tracks. Does not remove playlists.'
+      },
+      {
+        id: 'crashdumps',
+        name: 'Local\\Temp\\CrashDumps',
+        path: 'C:\\Users\\you\\AppData\\Local\\Temp\\CrashDumps',
+        category: 'Crash logs',
+        tone: 'teal',
+        sizeMB: 380,
+        sizeLabel: '380 MB',
+        confidence: 99,
+        verdict: 'Windows application crash memory dumps older than 60 days.'
       }
-      const first = card.hidden;
-      card.hidden = false;
-      if (first && !still) {
-        card.classList.add('enter');
-        place(chip);
-        requestAnimationFrame(() => requestAnimationFrame(() => card.classList.remove('enter')));
+    ];
+
+    let activeIds = INITIAL_FOLDERS.map(f => f.id);
+    let heldIds = [];
+    let selectedId = null;
+    let searchQuery = '';
+    let showAllDefault = false;
+    let isScanning = false;
+    let isSweepingAll = false;
+
+    const indexHintEl = $('#aw-index-hint');
+    const indexHintTextEl = $('#aw-index-hint-text');
+    const showAllBtn = $('#aw-show-all');
+    const emptySearchEl = $('#aw-empty-search');
+    const emptyQueryEl = $('#aw-empty-query');
+    const clearDriveEl = $('#aw-clear-drive');
+    const clearGbEl = $('#aw-clear-gb');
+    const searchInput = $('#aw-search-input');
+    const inputClearBtn = $('#aw-input-clear');
+    const searchCountEl = $('#aw-search-count');
+    const searchLatencyEl = $('#aw-search-latency');
+    const scanBeamEl = $('#aw-scan-beam');
+    const metricSpeedEl = $('#metric-speed');
+    const metricFilesEl = $('#metric-files');
+    const rescanBtn = $('#rescan-btn');
+    const rescanIcon = $('#rescan-icon');
+    const holdSummaryEl = $('#aw-hold-summary');
+    const restoreAllBtn = $('#aw-restore-all');
+    const restoreExampleBtn = $('#aw-restore-example');
+    const sweepAllBtn = $('#aw-sweep-all');
+    const clearSearchBtn = $('#aw-clear-search');
+    const heroTryBtn = $('#hero-try-btn');
+
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeRegex(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function highlightMatches(text, tokens) {
+      const safe = escapeHtml(text);
+      if (!tokens || !tokens.length) return safe;
+      const pattern = tokens.map(escapeRegex).join('|');
+      if (!pattern) return safe;
+      return safe.replace(new RegExp(`(${pattern})`, 'gi'), '<mark class="aw-search-match">$1</mark>');
+    }
+
+    function formatSize(totalMB) {
+      if (totalMB <= 0) return '0 B';
+      if (totalMB >= 1000) return `${(totalMB / 1000).toFixed(2)} GB`;
+      return `${totalMB} MB`;
+    }
+
+    function updateFooterMetrics() {
+      const remainingMB = INITIAL_FOLDERS
+        .filter(f => activeIds.includes(f.id))
+        .reduce((sum, f) => sum + f.sizeMB, 0);
+
+      const heldMB = INITIAL_FOLDERS
+        .filter(f => heldIds.includes(f.id))
+        .reduce((sum, f) => sum + f.sizeMB, 0);
+
+      if (!heldIds.length) {
+        holdSummaryEl.textContent = '0 B · Reversible';
+        restoreAllBtn.hidden = true;
       } else {
-        place(chip);
+        holdSummaryEl.textContent = `${formatSize(heldMB)} · Reversible`;
+        restoreAllBtn.hidden = false;
+      }
+
+      clearGbEl.textContent = formatSize(heldMB);
+
+      if (!activeIds.length) {
+        sweepAllBtn.disabled = true;
+        sweepAllBtn.textContent = 'All clear';
+      } else {
+        sweepAllBtn.disabled = false;
+        sweepAllBtn.textContent = `Sweep all safe (${formatSize(remainingMB)})`;
       }
     }
 
-    function reveal(instant) {
-      const w = fog.clientWidth;
-      fog.style.setProperty('--fog-w', w + 'px');
-      if (instant) {
-        chips.forEach(c => c.classList.add('known'));
-        show('oldgame', chips[0]);
+    function renderList() {
+      const t0 = performance.now();
+      const rawQuery = searchQuery.trim();
+      const tokens = rawQuery ? rawQuery.toLowerCase().split(/\s+/).filter(Boolean) : [];
+
+      inputClearBtn.hidden = rawQuery.length === 0;
+
+      const activeFolders = INITIAL_FOLDERS.filter(f => activeIds.includes(f.id));
+      const matchedFolders = activeFolders.filter(f => {
+        if (!tokens.length) return true;
+        const haystack = `${f.name} ${f.path} ${f.category} ${f.verdict}`.toLowerCase();
+        return tokens.every(tok => haystack.includes(tok));
+      });
+
+      const elapsedMs = Math.max(0.1, performance.now() - t0);
+      searchLatencyEl.textContent = `${elapsedMs.toFixed(1)} ms`;
+
+      if (tokens.length) {
+        searchCountEl.textContent = matchedFolders.length === 1 ? '1 match' : `${matchedFolders.length} matches`;
+      } else {
+        searchCountEl.textContent = `${activeFolders.length} indexed`;
+      }
+
+      folderListEl.innerHTML = '';
+
+      if (!activeIds.length) {
+        emptySearchEl.hidden = true;
+        indexHintEl.hidden = true;
+        clearDriveEl.hidden = false;
+        updateFooterMetrics();
         return;
       }
-      fog.classList.add('scanning');
-      const sweep = 2400;
-      chips.forEach(c => {
-        const x = c.offsetLeft / w;
-        // the sweep eases out, so chips on the right light up a little later
-        const t = 1 - Math.pow(1 - x, 1.6);
-        setTimeout(() => c.classList.add('known'), 150 + (1 - Math.pow(1 - t, 0.62)) * sweep * 0.92);
+
+      clearDriveEl.hidden = true;
+
+      if (!matchedFolders.length) {
+        emptyQueryEl.textContent = `“${rawQuery}”`;
+        emptySearchEl.hidden = false;
+        indexHintEl.hidden = true;
+        updateFooterMetrics();
+        return;
+      }
+
+      emptySearchEl.hidden = true;
+
+      const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 5;
+      const visibleFolders = limitDefault ? matchedFolders.slice(0, 5) : matchedFolders;
+
+      if (!tokens.length && matchedFolders.length > 5) {
+        indexHintEl.hidden = false;
+        if (showAllDefault) {
+          indexHintTextEl.textContent = `Showing all ${matchedFolders.length} indexed folders`;
+          showAllBtn.textContent = 'Show top 5';
+        } else {
+          indexHintTextEl.textContent = `Showing 5 of ${matchedFolders.length} indexed · Search to filter all`;
+          showAllBtn.textContent = 'Show all';
+        }
+      } else {
+        indexHintEl.hidden = true;
+      }
+
+      visibleFolders.forEach(folder => {
+        const isSelected = selectedId === folder.id;
+        const isAmber = folder.tone === 'amber';
+        const toneClass = isAmber ? 'is-amber' : 'is-teal';
+
+        const itemEl = document.createElement('div');
+        itemEl.className = `aw-folder-item${isSelected ? ' is-selected' : ''}`;
+        itemEl.dataset.id = folder.id;
+
+        const displayName = highlightMatches(folder.name, tokens);
+        const displayPath = highlightMatches(folder.path, tokens);
+
+        itemEl.innerHTML = `
+          <button type="button" class="aw-folder-trigger" aria-expanded="${isSelected}">
+            <div class="aw-row-left">
+              <span class="aw-row-dot ${toneClass}" aria-hidden="true"></span>
+              <div class="aw-row-info">
+                <div class="aw-row-title-line">
+                  <span class="aw-row-name">${displayName}</span>
+                  <span class="aw-row-cat ${isAmber ? 'is-amber' : ''}">${escapeHtml(folder.category)}</span>
+                </div>
+                <div class="aw-row-path">${displayPath}</div>
+              </div>
+            </div>
+            <div class="aw-row-right">
+              <span class="aw-row-size">${folder.sizeLabel}</span>
+              <svg class="aw-row-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </div>
+          </button>
+          <div class="aw-verdict-panel">
+            <div class="aw-verdict-inner">
+              <div class="aw-verdict-content">
+                <p class="aw-verdict-text">${escapeHtml(folder.verdict)}</p>
+                <div class="aw-verdict-foot">
+                  <div class="aw-conf">
+                    <span class="aw-conf-label">How sure: <strong>${folder.confidence}%</strong></span>
+                    <div class="aw-conf-track">
+                      <div class="aw-conf-fill ${isAmber ? 'is-amber' : ''}" style="width: ${folder.confidence}%;"></div>
+                    </div>
+                  </div>
+                  <button type="button" class="aw-hold-btn">
+                    <span>Move to Safe Hold</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                      <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+
+        itemEl.querySelector('.aw-folder-trigger').addEventListener('click', () => {
+          selectedId = selectedId === folder.id ? null : folder.id;
+          renderList();
+        });
+
+        itemEl.querySelector('.aw-hold-btn').addEventListener('click', e => {
+          e.stopPropagation();
+          moveToSafeHold(folder.id);
+        });
+
+        folderListEl.appendChild(itemEl);
       });
-      setTimeout(() => show('oldgame', chips[0]), sweep + 200);
+
+      updateFooterMetrics();
     }
 
-    layout();
-    let revealed = false;
-    const start = () => { if (!revealed) { revealed = true; reveal(still); } };
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => setTimeout(start, 250));
-    setTimeout(start, 1200);
+    function moveToSafeHold(id) {
+      const rowEl = folderListEl.querySelector(`.aw-folder-item[data-id="${id}"]`);
+      const commit = () => {
+        activeIds = activeIds.filter(item => item !== id);
+        if (!heldIds.includes(id)) heldIds.push(id);
+        if (selectedId === id) selectedId = null;
+        renderList();
+      };
+      if (rowEl && !still) {
+        rowEl.classList.add('sweeping-out');
+        setTimeout(commit, 260);
+      } else {
+        commit();
+      }
+    }
 
-    let lastPlan = planFor(fog.clientWidth);
-    window.addEventListener('resize', () => {
-      const plan = planFor(fog.clientWidth);
-      if (plan !== lastPlan) {
-        lastPlan = plan;
-        layout();
-        chips.forEach(c => c.classList.add('known'));
-        show('oldgame', chips[0]);
-      } else if (current && !card.hidden) {
-        place(current);
+    function sweepAllSafe() {
+      if (isSweepingAll || !activeIds.length) return;
+      isSweepingAll = true;
+      selectedId = null;
+
+      const commit = () => {
+        activeIds.forEach(id => {
+          if (!heldIds.includes(id)) heldIds.push(id);
+        });
+        activeIds = [];
+        isSweepingAll = false;
+        renderList();
+      };
+
+      const rows = Array.from(folderListEl.querySelectorAll('.aw-folder-item'));
+      if (still || !rows.length) {
+        commit();
+        return;
+      }
+
+      rows.forEach((row, idx) => {
+        setTimeout(() => row.classList.add('sweeping-out'), idx * 40);
+      });
+      setTimeout(commit, Math.min(rows.length * 40 + 260, 520));
+    }
+
+    function restoreAll(triggerScan = false) {
+      activeIds = INITIAL_FOLDERS.map(f => f.id);
+      heldIds = [];
+      searchQuery = '';
+      searchInput.value = '';
+      selectedId = 'oldgame';
+      renderList();
+      if (triggerScan) runRustScan();
+    }
+
+    function runRustScan() {
+      if (isScanning) return;
+      isScanning = true;
+
+      if (!activeIds.length) {
+        activeIds = INITIAL_FOLDERS.map(f => f.id);
+        heldIds = [];
+        renderList();
+      }
+
+      if (still) {
+        metricSpeedEl.textContent = '0.14s';
+        metricFilesEl.textContent = '412,840 files';
+        isScanning = false;
+        if (!selectedId && activeIds.includes('oldgame') && !searchQuery.trim()) {
+          selectedId = 'oldgame';
+          renderList();
+        }
+        return;
+      }
+
+      rescanIcon.style.transform = 'rotate(-360deg)';
+      setTimeout(() => { rescanIcon.style.transform = 'rotate(0deg)'; }, 500);
+
+      scanBeamEl.classList.remove('scanning');
+      void scanBeamEl.offsetWidth;
+      scanBeamEl.classList.add('scanning');
+
+      const rows = Array.from(folderListEl.querySelectorAll('.aw-folder-item'));
+      rows.forEach((row, i) => {
+        setTimeout(() => {
+          row.classList.add('scan-flash');
+          setTimeout(() => row.classList.remove('scan-flash'), 220);
+        }, 90 + i * 75);
+      });
+
+      const duration = 620;
+      const start = performance.now();
+
+      function tick(now) {
+        const p = Math.min((now - start) / duration, 1);
+        const eased = 1 - Math.pow(1 - p, 3);
+        metricSpeedEl.textContent = `${(eased * 0.14).toFixed(2)}s`;
+        metricFilesEl.textContent = `${Math.round(eased * 412840).toLocaleString()} files`;
+
+        if (p < 1) {
+          requestAnimationFrame(tick);
+        } else {
+          metricSpeedEl.textContent = '0.14s';
+          metricFilesEl.textContent = '412,840 files';
+          isScanning = false;
+          if (!selectedId && activeIds.includes('oldgame') && !searchQuery.trim()) {
+            selectedId = 'oldgame';
+            renderList();
+          }
+        }
+      }
+
+      requestAnimationFrame(tick);
+    }
+
+    function clearSearch(focusInput = true) {
+      searchQuery = '';
+      searchInput.value = '';
+      renderList();
+      if (focusInput) searchInput.focus();
+    }
+
+    searchInput.addEventListener('input', e => {
+      searchQuery = e.target.value;
+      renderList();
+    });
+    inputClearBtn.addEventListener('click', () => clearSearch(true));
+    clearSearchBtn.addEventListener('click', () => clearSearch(true));
+
+    showAllBtn.addEventListener('click', () => {
+      showAllDefault = !showAllDefault;
+      renderList();
+    });
+
+    $$('.aw-suggest-chip', appWin).forEach(chip => {
+      chip.addEventListener('click', () => {
+        const term = chip.dataset.suggest || '';
+        searchQuery = term;
+        searchInput.value = term;
+        renderList();
+        searchInput.focus();
+      });
+    });
+
+    window.addEventListener('keydown', e => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      } else if (e.key === '/' && document.activeElement !== searchInput && document.activeElement.tagName !== 'INPUT' && document.activeElement.tagName !== 'TEXTAREA') {
+        e.preventDefault();
+        searchInput.focus();
+      } else if (e.key === 'Escape' && document.activeElement === searchInput) {
+        if (searchInput.value) clearSearch(false);
+        searchInput.blur();
       }
     });
 
-    // Stop the drift while the hero is off screen.
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(([e]) => fog.classList.toggle('paused', !e.isIntersecting)).observe(fog);
+    rescanBtn.addEventListener('click', runRustScan);
+    sweepAllBtn.addEventListener('click', sweepAllSafe);
+    restoreAllBtn.addEventListener('click', () => restoreAll(false));
+    restoreExampleBtn.addEventListener('click', () => restoreAll(true));
+
+    if (heroTryBtn) {
+      heroTryBtn.addEventListener('click', () => {
+        appWin.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' });
+        runRustScan();
+      });
     }
+
+    renderList();
+    setTimeout(runRustScan, still ? 0 : 250);
   })();
 
   /* ---------------- How it decides: the case file follows the steps ---------------- */
