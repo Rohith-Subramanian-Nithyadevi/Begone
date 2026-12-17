@@ -57,7 +57,6 @@
 
   --shadow: rgba(0, 0, 0, 0.6);
   --scrim: rgba(8, 9, 6, 0.66);
-  --art: none;
 
   --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
@@ -69,8 +68,9 @@
   --r-lg: 14px;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
+/* Light: when picked with the switch, or when Windows is light and dark
+   wasn't picked. */
+:root[data-theme="light"] {
     color-scheme: light;
 
     --bg: #f5efe3;
@@ -114,8 +114,52 @@
 
     --shadow: rgba(70, 58, 34, 0.16);
     --scrim: rgba(60, 52, 36, 0.28);
-    /* A faint line drawing of a leafy sprig, for the rail and empty space. */
-    --art: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 160' fill='none' stroke='%234d7a47' stroke-width='1.2' stroke-linecap='round' stroke-linejoin='round' opacity='.32'%3E%3Cpath d='M60 158C60 118 58 80 66 40S86 8 92 4'/%3E%3Cpath d='M61 128c-14-4-26-14-30-30 16 2 27 12 30 30z'/%3E%3Cpath d='M61 128c-10-6-20-16-30-30'/%3E%3Cpath d='M62 100c14-6 24-18 26-34-15 4-24 16-26 34z'/%3E%3Cpath d='M62 100c8-10 17-22 26-34'/%3E%3Cpath d='M64 70c-12-6-20-18-20-32 13 4 20 16 20 32z'/%3E%3Cpath d='M64 70c-7-10-14-21-20-32'/%3E%3Cpath d='M74 34c10-4 18-12 20-24-11 3-18 11-20 24z'/%3E%3C/svg%3E");
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+
+    --bg: #f5efe3;
+    --rail: #eee6d6;
+    --panel: #fbf7ee;
+    --raised: #fffcf5;
+    --hover: #e9e1cf;
+    --line: #e2d8c4;
+    --line-strong: #cec1a8;
+
+    --ink: #2e4a3e;
+    --ink-2: #4a6258;
+    --muted: #788a80;
+    --faint: #a9b2a780;
+
+    --accent: #4d7a47;
+    --accent-hi: #3d6838;
+    --accent-ink: #fbf7ee;
+    --brand: #4d7a47;
+    --danger: #b4553c;
+    --danger-bg: #f6e3da;
+    --on-danger: #fffaf5;
+    --ok: #4d7a47;
+    --warn: #a96f1c;
+
+    --leftover: #c0643f;
+    --cache: #5b8a4e;
+    --logs: #5b7d8c;
+    --temp: #a8743f;
+    --unused: #8c6a86;
+    --unknown: #8b8f86;
+
+    --g-system: #5b7d8c;
+    --g-apps: #5b8a4e;
+    --g-files: #c0643f;
+    --g-games: #8c6a86;
+    --g-memory: #a8743f;
+    --g-recycle: #b4553c;
+    --g-other: #9a9585;
+    --g-hidden: #e2d8c4;
+
+    --shadow: rgba(70, 58, 34, 0.16);
+    --scrim: rgba(60, 52, 36, 0.28);
   }
 }
 
@@ -154,7 +198,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* ---------- Rail ---------- */
 
 .rail {
-  background: var(--art) no-repeat right -18px bottom 56px / 120px auto, var(--rail);
+  background: var(--rail);
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
@@ -757,3 +801,28 @@ kbd { padding: 2px 7px 3px; border-radius: 6px; background: var(--raised); borde
 .fail-list b { color: var(--ink); font-weight: 550; overflow-wrap: anywhere; }
 .fail-list li span { color: var(--ink-2); font-size: 13px; }
 .muted { color: var(--muted); }
+
+/* A bar of choices where one list shows at a time (mic, camera, location). */
+.seg { display: inline-flex; gap: 4px; padding: 4px; margin-bottom: 16px; border-radius: 12px; background: var(--raised); border: 1px solid var(--line); }
+.seg-btn { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: 9px; background: none; color: var(--ink-2); font: 550 14px var(--ui); cursor: pointer; }
+.seg-btn:hover { color: var(--ink); background: var(--hover); }
+.seg-btn.on { background: var(--panel); color: var(--ink); box-shadow: 0 1px 0 var(--line-strong), 0 0 0 1px var(--line-strong); }
+.seg-btn small { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--hover); color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; text-align: center; }
+.seg-btn.on small { background: var(--accent-bg); color: var(--accent-hi); }
+.seg-live { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 25%, transparent); }
+.seg-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Light or dark switch, beside the name in the sidebar */
+.theme-btn { margin-left: auto; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+.theme-btn:hover { color: var(--ink); background: var(--hover); }
+.theme-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.theme-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.theme-btn .sun { display: none; }
+:root[data-theme="light"] .theme-btn .sun { display: block; }
+:root[data-theme="light"] .theme-btn .moon { display: none; }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) .theme-btn .sun { display: block; }
+  :root:not([data-theme="dark"]) .theme-btn .moon { display: none; }
+}
+.devices > .seg { grid-column: 1 / -1; justify-self: start; margin-bottom: 0; }
+.devices > .device { grid-column: 1 / -1; }
