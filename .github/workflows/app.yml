@@ -78,6 +78,9 @@ jobs:
           BEGONE_SCAN_TARGET: C:\
           BEGONE_ALLOW_VHD: "1"
         run: |
+          # Dark mode for apps, so the pictures show the dark theme the website uses.
+          New-Item -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" -Name AppsUseLightTheme -Value 0 -Type DWord -Force
           New-Item -ItemType Directory -Force screenshots | Out-Null
           # A few empty documents of common types, so Fetch has typed files to show.
           $docs = Join-Path $env:USERPROFILE "Documents\Begone sample"
