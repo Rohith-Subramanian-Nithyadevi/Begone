@@ -612,11 +612,13 @@
   fetch('https://api.github.com/repos/Rohith-Subramanian-Nithyadevi/Begone/releases?per_page=100')
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((releases) => {
-      const zips = (r) => (r.assets || []).filter((a) => /\.zip$/i.test(a.name));
-      const total = releases.reduce((n, r) => n + zips(r).reduce((m, a) => m + (a.download_count || 0), 0), 0);
-      const latest = releases.find((r) => !r.draft && !r.prerelease && zips(r).length);
+      // The installer (adds Begone to the Start menu) if there is one, else the zip.
+      const apps = (r) => (r.assets || []).filter((a) => /(-setup\.exe|\.zip)$/i.test(a.name));
+      const pick = (r) => apps(r).find((a) => /-setup\.exe$/i.test(a.name)) || apps(r)[0];
+      const total = releases.reduce((n, r) => n + apps(r).reduce((m, a) => m + (a.download_count || 0), 0), 0);
+      const latest = releases.find((r) => !r.draft && !r.prerelease && apps(r).length);
       if (latest) {
-        btn.href = zips(latest)[0].browser_download_url;
+        btn.href = pick(latest).browser_download_url;
         document.getElementById('dl-ver').textContent = latest.tag_name;
       }
       if (total > 0) {
@@ -656,4 +658,16 @@
   const demo = document.getElementById('demo');
   if (!top || !demo || !window.ResizeObserver) return;
   new ResizeObserver(() => demo.style.setProperty('--demo-top', top.offsetHeight + 'px')).observe(top);
+})();
+
+/* Star count beside "Star on GitHub". */
+(() => {
+  const n = document.getElementById('star-n');
+  if (!n || !window.fetch) return;
+  fetch('https://api.github.com/repos/Rohith-Subramanian-Nithyadevi/Begone')
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((repo) => {
+      if (repo.stargazers_count > 0) { n.textContent = repo.stargazers_count.toLocaleString(); n.hidden = false; }
+    })
+    .catch(() => {});
 })();

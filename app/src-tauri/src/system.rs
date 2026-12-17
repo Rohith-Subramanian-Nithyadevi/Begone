@@ -458,6 +458,81 @@ fn shortcut_folders() -> Vec<(std::path::PathBuf, u32)> {
     }
 }
 
+/// Put "Begone" in the Start menu, so Windows Search finds it, for a copy
+/// run from an unzipped folder. Leaves a working shortcut alone (the
+/// installer's, or one made before) and skips copies running out of a temp
+/// folder, such as straight from inside the zip. Call it off the main thread.
+pub fn ensure_start_menu_entry() {
+    #[cfg(windows)]
+    {
+        use windows::core::{Interface, HSTRING, PWSTR};
+        use windows::Win32::System::Com::{
+            CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
+            COINIT_APARTMENTTHREADED, STGM_READ,
+        };
+        use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+        let Ok(me) = std::env::current_exe() else {
+            return;
+        };
+        let me_text = me.to_string_lossy().to_lowercase();
+        let temp = std::env::temp_dir().to_string_lossy().to_lowercase();
+        if !temp.is_empty() && me_text.starts_with(&temp) {
+            return;
+        }
+        let Some(programs) = std::env::var_os("APPDATA")
+            .map(|a| std::path::PathBuf::from(a).join(r"Microsoft\Windows\Start Menu\Programs"))
+        else {
+            return;
+        };
+        let lnk = programs.join("Begone.lnk");
+        // SAFETY: COM is started for this thread; the shortcut object is used
+        // and dropped here, and the buffer outlives the call writing it.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let Ok(link) =
+                CoCreateInstance::<_, IShellLinkW>(&ShellLink, None, CLSCTX_INPROC_SERVER)
+            else {
+                return;
+            };
+            let Ok(file) = link.cast::<IPersistFile>() else {
+                return;
+            };
+            if lnk.exists()
+                && file
+                    .Load(&HSTRING::from(lnk.as_os_str()), STGM_READ)
+                    .is_ok()
+            {
+                let mut buf = [0u16; 1024];
+                if link.GetPath(&mut buf, std::ptr::null_mut(), 0).is_ok() {
+                    let target = PWSTR(buf.as_mut_ptr()).to_string().unwrap_or_default();
+                    if !target.is_empty() && Path::new(&target).is_file() {
+                        return;
+                    }
+                }
+            }
+            let _ = std::fs::create_dir_all(&programs);
+            let dir = me
+                .parent()
+                .map(|d| d.as_os_str().to_owned())
+                .unwrap_or_default();
+            let made = link.SetPath(&HSTRING::from(me.as_os_str())).is_ok()
+                && link.SetWorkingDirectory(&HSTRING::from(dir)).is_ok()
+                && link
+                    .SetDescription(&HSTRING::from("Begone: storage cleaner and Fetch search"))
+                    .is_ok()
+                && link
+                    .SetIconLocation(&HSTRING::from(me.as_os_str()), 0)
+                    .is_ok()
+                && file.Save(&HSTRING::from(lnk.as_os_str()), true).is_ok();
+            crate::log_line(&format!(
+                "start menu: {} {}",
+                if made { "added" } else { "couldn't add" },
+                lnk.display()
+            ));
+        }
+    }
+}
+
 /// Files and folders you opened lately, from Windows' Recent items (what
 /// Quick Access and File Explorer's "Recent" list show), as (full path, when
 /// last opened in Unix seconds). Reads shortcuts, so call it off the main

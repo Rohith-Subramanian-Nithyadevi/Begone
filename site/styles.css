@@ -791,3 +791,14 @@ kbd {
   .demo .hold { position: static; }
 }
 .dl-count[hidden] { display: none; }
+.get-note { margin: 18px auto 0; max-width: 46ch; color: var(--muted); font-size: 14px; line-height: 1.55; }
+.get-note b { color: var(--ink-2); font-weight: 600; }
+
+/* Star on GitHub, beside the download button */
+.star-btn { display: inline-flex; align-items: center; gap: 8px; padding: 12px 16px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); font-weight: 600; text-decoration: none; transition: border-color 160ms ease, background-color 160ms ease; }
+.star-btn:hover { border-color: var(--leftover); background: color-mix(in srgb, var(--leftover) 10%, var(--panel)); }
+.star-ic { color: var(--leftover); font-size: 18px; line-height: 1; transition: transform 200ms ease; }
+.star-btn:hover .star-ic { transform: rotate(-14deg) scale(1.15); }
+.star-n { margin-left: 4px; padding-left: 10px; border-left: 1px solid var(--line-strong); font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.star-n[hidden] { display: none; }
+.get-support { margin: 22px auto 0; max-width: 52ch; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
