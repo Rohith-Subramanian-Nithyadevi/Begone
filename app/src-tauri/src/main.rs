@@ -74,7 +74,9 @@ struct AppInfo {
     version: &'static str,
 }
 
-/// Where the `begone` program is: `BEGONE_CLI`, next to this app, or on PATH.
+/// Where the `begone` scanner is: `BEGONE_CLI`, next to this app, or on
+/// PATH. Failing those, this app itself, which carries the scanner inside and
+/// runs it when started with `--scanner`, so a lone begone-app.exe still works.
 fn cli_path() -> Option<PathBuf> {
     // Never the app itself: Windows ignores case, so "Begone.exe" and
     // "begone.exe" would be the same file.
@@ -100,16 +102,29 @@ fn cli_path() -> Option<PathBuf> {
             return Some(candidate);
         }
     }
-    std::env::var_os("PATH").and_then(|paths| {
-        std::env::split_paths(&paths)
-            .map(|d| d.join(exe_name))
-            .find(|c| c.is_file() && not_me(c))
-    })
+    std::env::var_os("PATH")
+        .and_then(|paths| {
+            std::env::split_paths(&paths)
+                .map(|d| d.join(exe_name))
+                .find(|c| c.is_file() && not_me(c))
+        })
+        .or(me)
+}
+
+/// Whether `program` is this app, so the scanner inside it is asked for.
+fn is_me(program: &Path) -> bool {
+    let canon = |p: &Path| p.canonicalize().ok();
+    std::env::current_exe()
+        .ok()
+        .is_some_and(|me| canon(&me).is_some() && canon(&me) == canon(program))
 }
 
 fn command_for(program: &Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(program);
+    if is_me(program) {
+        cmd.arg(SCANNER_FLAG);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -997,6 +1012,11 @@ async fn update_check() -> Result<update::Info, String> {
 /// Download, check and unpack the new version, then close so the helper can
 /// swap the files and open Begone again.
 #[tauri::command]
+fn send_feedback(stars: u8, review: String) -> Result<(), String> {
+    system::open_url(&update::feedback_url(stars, &review))
+}
+
+#[tauri::command]
 async fn update_install(app: tauri::AppHandle, version: String) -> Result<(), String> {
     if system::packaged() {
         return Err("This copy of Begone was installed as a package, so it updates with a new package, not from here.".into());
@@ -1370,7 +1390,24 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Started as `begone-app.exe --scanner <command>`: be the scanner.
+const SCANNER_FLAG: &str = "--scanner";
+
 fn main() {
+    // The scanner built into the app. This runs before anything else, so it
+    // never hands off to a running copy of the app or opens a window.
+    let raw: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if raw.get(1).is_some_and(|a| a == SCANNER_FLAG) {
+        let args =
+            std::iter::once(std::ffi::OsString::from("begone")).chain(raw[2..].iter().cloned());
+        match begone_cli::run_from(args) {
+            Ok(()) => std::process::exit(0),
+            Err(e) => {
+                eprintln!("Error: {e:?}");
+                std::process::exit(1);
+            }
+        }
+    }
     log_line("app started");
     let args: Vec<String> = std::env::args().collect();
     // A helper copy started with administrator rights for one cleanup job:
@@ -1511,6 +1548,7 @@ fn main() {
             storage_clear,
             update_check,
             update_install,
+            send_feedback,
             bar_info,
             bar_set,
             bar_welcomed,

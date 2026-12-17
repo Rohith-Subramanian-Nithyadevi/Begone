@@ -305,6 +305,27 @@
           <ul class="bar-settings" id="bar-settings"></ul>
           <div class="copilot-guide" id="copilot-guide"></div>
         </section>
+        <section class="panel" aria-labelledby="fb-title">
+          <div class="panel-head">
+            <h2 id="fb-title">Feedback</h2>
+          </div>
+          <p class="fine">Rate Begone and say what to fix or add. It opens as a GitHub issue marked feedback, ready for you to post.</p>
+          <form class="fb" id="fb">
+            <fieldset class="stars">
+              <legend class="visually-hidden">Your rating</legend>
+              <input type="radio" name="stars" id="fb5" value="5"><label for="fb5" title="5 stars">★</label>
+              <input type="radio" name="stars" id="fb4" value="4"><label for="fb4" title="4 stars">★</label>
+              <input type="radio" name="stars" id="fb3" value="3"><label for="fb3" title="3 stars">★</label>
+              <input type="radio" name="stars" id="fb2" value="2"><label for="fb2" title="2 stars">★</label>
+              <input type="radio" name="stars" id="fb1" value="1"><label for="fb1" title="1 star">★</label>
+            </fieldset>
+            <textarea id="fb-text" rows="4" maxlength="2000" aria-label="Your review" placeholder="What works, what doesn’t, what you’d like next"></textarea>
+            <div class="fb-foot">
+              <p class="fine" id="fb-note"></p>
+              <button class="btn btn-primary" type="submit" id="fb-send" disabled>Send feedback</button>
+            </div>
+          </form>
+        </section>
         <section class="panel" aria-labelledby="upd-title">
           <div class="panel-head">
             <h2 id="upd-title">Updates</h2>
