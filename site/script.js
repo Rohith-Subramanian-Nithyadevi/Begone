@@ -233,7 +233,6 @@
     let isSweepingAll = false;
 
     const indexHintEl = $('#aw-index-hint');
-    const indexHintTextEl = $('#aw-index-hint-text');
     const showAllBtn = $('#aw-show-all');
     const emptySearchEl = $('#aw-empty-search');
     const emptyQueryEl = $('#aw-empty-query');
@@ -241,11 +240,11 @@
     const clearGbEl = $('#aw-clear-gb');
     const searchInput = $('#aw-search-input');
     const inputClearBtn = $('#aw-input-clear');
+    const searchStatsEl = $('#aw-search-stats');
     const searchCountEl = $('#aw-search-count');
     const searchLatencyEl = $('#aw-search-latency');
     const scanBeamEl = $('#aw-scan-beam');
     const metricSpeedEl = $('#metric-speed');
-    const metricFilesEl = $('#metric-files');
     const rescanBtn = $('#rescan-btn');
     const rescanIcon = $('#rescan-icon');
     const holdSummaryEl = $('#aw-hold-summary');
@@ -315,6 +314,7 @@
       const tokens = rawQuery ? rawQuery.toLowerCase().split(/\s+/).filter(Boolean) : [];
 
       inputClearBtn.hidden = rawQuery.length === 0;
+      searchInput.classList.toggle('has-query', rawQuery.length > 0);
 
       const activeFolders = INITIAL_FOLDERS.filter(f => activeIds.includes(f.id));
       const matchedFolders = activeFolders.filter(f => {
@@ -324,15 +324,16 @@
       });
 
       const elapsedMs = Math.max(0.1, performance.now() - t0);
-      searchLatencyEl.textContent = `${elapsedMs.toFixed(1)} ms`;
-
       if (tokens.length) {
+        searchStatsEl.hidden = false;
+        searchLatencyEl.textContent = `${elapsedMs.toFixed(1)} ms`;
         searchCountEl.textContent = matchedFolders.length === 1 ? '1 match' : `${matchedFolders.length} matches`;
       } else {
-        searchCountEl.textContent = `${activeFolders.length} indexed`;
+        searchStatsEl.hidden = true;
       }
 
       folderListEl.innerHTML = '';
+      folderListEl.classList.remove('is-scrollable');
 
       if (!activeIds.length) {
         emptySearchEl.hidden = true;
@@ -354,18 +355,13 @@
 
       emptySearchEl.hidden = true;
 
-      const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 4;
-      const visibleFolders = limitDefault ? matchedFolders.slice(0, 4) : matchedFolders;
+      const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 3;
+      const visibleFolders = limitDefault ? matchedFolders.slice(0, 3) : matchedFolders;
+      folderListEl.classList.toggle('is-scrollable', visibleFolders.length > 4);
 
-      if (!tokens.length && matchedFolders.length > 4) {
+      if (!tokens.length && matchedFolders.length > 3) {
         indexHintEl.hidden = false;
-        if (showAllDefault) {
-          indexHintTextEl.textContent = `Showing all ${matchedFolders.length} indexed folders`;
-          showAllBtn.textContent = 'Show top 4';
-        } else {
-          indexHintTextEl.textContent = `Showing 4 of ${matchedFolders.length} indexed · Search to filter all`;
-          showAllBtn.textContent = 'Show all';
-        }
+        showAllBtn.textContent = showAllDefault ? 'Show less' : `Show all ${matchedFolders.length} folders`;
       } else {
         indexHintEl.hidden = true;
       }
@@ -391,7 +387,6 @@
                   <span class="aw-row-name">${displayName}</span>
                   <span class="aw-row-cat ${isAmber ? 'is-amber' : ''}">${escapeHtml(folder.category)}</span>
                 </div>
-                <div class="aw-row-path">${displayPath}</div>
               </div>
             </div>
             <div class="aw-row-right">
@@ -404,6 +399,7 @@
           <div class="aw-verdict-panel">
             <div class="aw-verdict-inner">
               <div class="aw-verdict-content">
+                <div class="aw-verdict-path">${displayPath}</div>
                 <p class="aw-verdict-text">${escapeHtml(folder.verdict)}</p>
                 <div class="aw-verdict-foot">
                   <div class="aw-conf">
@@ -505,7 +501,6 @@
 
       if (still) {
         metricSpeedEl.textContent = '0.14s';
-        metricFilesEl.textContent = '412,840 files';
         isScanning = false;
         if (!selectedId && activeIds.includes('oldgame') && !searchQuery.trim()) {
           selectedId = 'oldgame';
@@ -536,13 +531,11 @@
         const p = Math.min((now - start) / duration, 1);
         const eased = 1 - Math.pow(1 - p, 3);
         metricSpeedEl.textContent = `${(eased * 0.14).toFixed(2)}s`;
-        metricFilesEl.textContent = `${Math.round(eased * 412840).toLocaleString()} files`;
 
         if (p < 1) {
           requestAnimationFrame(tick);
         } else {
           metricSpeedEl.textContent = '0.14s';
-          metricFilesEl.textContent = '412,840 files';
           isScanning = false;
           if (!selectedId && activeIds.includes('oldgame') && !searchQuery.trim()) {
             selectedId = 'oldgame';

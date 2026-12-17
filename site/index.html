@@ -92,11 +92,7 @@
             </div>
 
             <div class="aw-head-right">
-              <span class="aw-telemetry">
-                <span id="metric-speed" class="aw-telemetry-val">0.14s</span>
-                <span class="aw-sep" aria-hidden="true">&middot;</span>
-                <span id="metric-files">412,840 files</span>
-              </span>
+              <span id="metric-speed" class="aw-telemetry-val">0.14s</span>
               <button id="rescan-btn" type="button" class="aw-rescan-btn" title="Run live 0.14s Rust rescan">
                 <svg id="rescan-icon" class="aw-rescan-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
@@ -121,7 +117,7 @@
                 autocomplete="off"
                 spellcheck="false"
                 aria-label="Search indexed folders"
-                placeholder="Search 14 folders (cache, steam, nvidia)..."
+                placeholder="Search folders (cache, steam, nvidia)..."
               />
               <div class="aw-search-meta">
                 <button id="aw-input-clear" type="button" class="aw-clear-icon-btn" aria-label="Clear search" hidden>
@@ -130,9 +126,11 @@
                     <line x1="6" y1="6" x2="18" y2="18"></line>
                   </svg>
                 </button>
-                <span id="aw-search-count" class="aw-search-count">14 indexed</span>
-                <span class="aw-sep" aria-hidden="true">&middot;</span>
-                <span id="aw-search-latency" class="aw-search-latency">0.2 ms</span>
+                <span id="aw-search-stats" class="aw-search-stats" hidden>
+                  <span id="aw-search-count" class="aw-search-count"></span>
+                  <span class="aw-sep" aria-hidden="true">&middot;</span>
+                  <span id="aw-search-latency" class="aw-search-latency"></span>
+                </span>
                 <kbd class="aw-kbd">&#8984;K</kbd>
               </div>
             </div>
@@ -144,8 +142,7 @@
             <div id="aw-folder-list" class="aw-folder-list"></div>
 
             <div id="aw-index-hint" class="aw-index-hint">
-              <span id="aw-index-hint-text">Showing 4 of 14 indexed &middot; Search to filter all</span>
-              <button id="aw-show-all" type="button" class="aw-show-all-btn">Show all</button>
+              <button id="aw-show-all" type="button" class="aw-show-all-btn">Show all 14 folders</button>
             </div>
 
             <div id="aw-empty-search" class="aw-empty-state" hidden>
@@ -191,7 +188,6 @@
             <button id="aw-sweep-all" type="button" class="aw-sweep-btn">Sweep all safe (12.46 GB)</button>
           </div>
         </div>
-        <p class="hero-app-caption">Zero bloat. Written in Rust for instant indexing &mdash; click any folder or try a live sweep.</p>
       </div>
       </div>
     </section>
