@@ -605,28 +605,40 @@
   });
 })();
 
-/* Downloads: the newest release's zip, and how many times Begone was downloaded. */
+/* Downloads: the button links straight to the newest installer
+   (releases/latest/download/Begone-setup.exe), so it works without GitHub's
+   API. The API only adds the version and the download count, and its answer is
+   kept for 30 minutes, since GitHub allows 60 lookups an hour per visitor. */
 (() => {
   const btn = document.getElementById('dl-btn');
-  if (!btn || !window.fetch) return;
+  if (!btn) return;
+  const show = (d) => {
+    if (d.tag) document.getElementById('dl-ver').textContent = d.tag;
+    if (d.total > 0) {
+      document.getElementById('dl-n').textContent = d.total.toLocaleString();
+      document.getElementById('dl-count').hidden = false;
+    }
+  };
+  const KEY = 'begone-downloads';
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved && Date.now() - saved.at < 30 * 60 * 1000) { show(saved); return; }
+    if (saved) show(saved);
+  } catch (e) { /* storage off: just ask */ }
+  if (!window.fetch) return;
   fetch('https://api.github.com/repos/Rohith-Subramanian-Nithyadevi/Begone/releases?per_page=100')
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
     .then((releases) => {
-      // The installer (adds Begone to the Start menu) if there is one, else the zip.
-      const apps = (r) => (r.assets || []).filter((a) => /(-setup\.exe|\.zip)$/i.test(a.name));
-      const pick = (r) => apps(r).find((a) => /-setup\.exe$/i.test(a.name)) || apps(r)[0];
+      // Each download counted once: the versioned installer and the zip (the
+      // fixed-name installer copy is counted too, as it's a separate download).
+      const apps = (r) => (r.assets || []).filter((a) => /(setup\.exe|\.zip)$/i.test(a.name));
       const total = releases.reduce((n, r) => n + apps(r).reduce((m, a) => m + (a.download_count || 0), 0), 0);
       const latest = releases.find((r) => !r.draft && !r.prerelease && apps(r).length);
-      if (latest) {
-        btn.href = pick(latest).browser_download_url;
-        document.getElementById('dl-ver').textContent = latest.tag_name;
-      }
-      if (total > 0) {
-        document.getElementById('dl-n').textContent = total.toLocaleString();
-        document.getElementById('dl-count').hidden = false;
-      }
+      const d = { at: Date.now(), tag: latest ? latest.tag_name : '', total };
+      try { localStorage.setItem(KEY, JSON.stringify(d)); } catch (e) { /* fine */ }
+      show(d);
     })
-    .catch(() => { /* offline or rate-limited: the button still opens the releases page */ });
+    .catch(() => { /* offline or rate-limited: the button still downloads */ });
 })();
 
 /* Feedback: stars and a review, sent as a GitHub issue marked feedback. */
