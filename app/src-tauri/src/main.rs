@@ -1011,6 +1011,12 @@ async fn update_check() -> Result<update::Info, String> {
 
 /// Download, check and unpack the new version, then close so the helper can
 /// swap the files and open Begone again.
+/// Opens Begone's GitHub page, where people can star it.
+#[tauri::command]
+fn open_repo() -> Result<(), String> {
+    system::open_url(&format!("https://github.com/{}", update::REPO))
+}
+
 #[tauri::command]
 fn send_feedback(stars: u8, review: String) -> Result<(), String> {
     system::open_url(&update::feedback_url(stars, &review))
@@ -1441,6 +1447,10 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            // A copy run from an unzipped folder: list it in the Start menu.
+            if std::env::var_os("BEGONE_AUTOSCAN").is_none() && !system::packaged() {
+                std::thread::spawn(system::ensure_start_menu_entry);
+            }
             system::accept_messages_from_lower_rights();
             if let Ok(dir) = app_dir() {
                 search::keep_in(dir);
@@ -1549,6 +1559,7 @@ fn main() {
             update_check,
             update_install,
             send_feedback,
+            open_repo,
             bar_info,
             bar_set,
             bar_welcomed,

@@ -790,6 +790,8 @@
   }
   $("upd-check").addEventListener("click", checkUpdate);
 
+  $("star-btn").addEventListener("click", () => call("open_repo").catch((e) => toast(e.message)));
+
   // Feedback: stars and a review, opened as a GitHub issue to post.
   (() => {
     const form = $("fb");

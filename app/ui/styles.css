@@ -869,3 +869,7 @@ kbd { padding: 2px 7px 3px; border-radius: 6px; background: var(--raised); borde
 .fb textarea:focus { outline: none; border-color: var(--accent); }
 .fb-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fb-foot .fine { margin: 0; }
+.support { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding: 10px 12px; border-radius: var(--r); background: color-mix(in srgb, var(--leftover) 8%, var(--raised)); }
+.support .fine { margin: 0; }
+.star-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.star-ic { color: var(--leftover); }
