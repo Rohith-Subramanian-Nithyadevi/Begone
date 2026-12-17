@@ -1418,12 +1418,24 @@ pub mod keys {
             };
             std::thread::sleep(std::time::Duration::from_millis(800));
             crate::log_line("bar test: pressing Win+Space");
+            let before = SEEN.load(Ordering::Relaxed);
             send(&[
                 (VK_LWIN, false),
                 (VK_SPACE, false),
                 (VK_SPACE, true),
                 (VK_LWIN, true),
             ]);
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            // Build machines run without an input desktop, so a keyboard hook
+            // there never sees keys, typed or sent. Then open the bar the way
+            // the hook would, so the rest of the bar still gets tested.
+            if SEEN.load(Ordering::Relaxed) == before {
+                crate::log_line("bar test: the keyboard hook saw no keys on this machine; opening the bar as Win+Space would");
+                if let Some(app) = APP.get() {
+                    let handle = app.clone();
+                    let _ = app.run_on_main_thread(move || super::toggle(&handle, "Win+Space"));
+                }
+            }
             // Leave the page time to search and take its pictures first.
             std::thread::sleep(std::time::Duration::from_millis(8500));
             if let Some(app) = APP.get() {

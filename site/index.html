@@ -15,8 +15,8 @@
     try { const t = localStorage.getItem("begone-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-  <link rel="preload" href="assets/fonts/newsreader.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="preload" href="assets/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -37,6 +37,7 @@
         <a href="#fetch">Fetch</a>
         <a href="#screens">The app</a>
         <a href="#safety">Safety</a>
+        <a href="#feedback">Feedback</a>
       </nav>
       <button class="theme-btn" id="theme-btn" type="button" aria-label="Switch between light and dark">
         <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>
@@ -171,6 +172,7 @@
         <p class="section-lede">Nothing is deleted until you say so twice. These are example findings on an example drive: remove a few, change your mind, then delete for good and watch the space come back.</p>
 
         <div class="demo" id="demo">
+          <div class="demo-top" id="demo-top">
           <div class="dbar-head">
             <p class="dbar-name">Windows (C:)</p>
             <p class="dbar-free"><b id="free-gb">64.0 GB</b> free of 476 GB</p>
@@ -195,6 +197,7 @@
             <li style="--c:var(--g-other)">Other folders</li>
             <li class="lg-held">In the holding area</li>
           </ul>
+          </div>
 
           <div class="demo-grid">
             <div class="findings" id="findings" aria-label="Example findings">
@@ -273,9 +276,9 @@
             <button role="tab" id="t-fetch" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/fetch.jpg" data-alt="Fetch screen: a search for notepad listing 45 results found in 34.7 milliseconds." data-say="Search every file and app on your drives. Filter by folders, documents, pictures, music and video, programs or code.">Fetch</button>
             <button role="tab" id="t-memory" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/memory.jpg" data-alt="Memory screen: RAM split into open apps, background and Windows, with one background app flagged." data-say="What each app holds in memory, refreshed every two seconds. Apps that sit in the background without you using them get flagged, and busy ones can be slowed with Efficiency mode.">Memory</button>
             <button role="tab" id="t-startup" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/startup.jpg" data-alt="Startup screen: items in Windows' Startup settings, and scheduled tasks and services that aren't listed there." data-say="Everything that starts when you sign in, including scheduled tasks and services that Windows’ own Startup list leaves out.">Startup</button>
-            <button role="tab" id="t-mic" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/mic-camera.jpg" data-alt="Mic and camera screen: switches for microphone and camera access per app." data-say="Which apps have used your microphone or camera, from Windows’ own records. Turn access off for one app or for everything.">Mic and camera</button>
+            <button role="tab" id="t-mic" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/mic-camera.jpg" data-alt="Mic, camera and location screen: a bar to pick the device, then the apps that used it, each with a switch." data-say="Which apps have used your microphone, camera or location, from Windows’ own records. Pick one at the top, then turn access off for one app or for everything.">Mic, camera, location</button>
             <button role="tab" id="t-usb" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/pen-drives.jpg" data-alt="Pen drives screen: a repair dialog that asks you to type ERASE before wiping the drive." data-say="Format a USB stick or memory card, or repair one Windows can’t open. You type ERASE before anything is wiped.">Pen drives</button>
-            <button role="tab" id="t-settings" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/settings.jpg" data-alt="Settings screen: Begone's own data with Clear buttons, and the list of changes Begone made." data-say="See and clear what Begone keeps for itself, and undo any change it made: apps ended, startup items and mic or camera access.">Settings</button>
+            <button role="tab" id="t-settings" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/settings.jpg" data-alt="Settings screen: Begone's own data with Clear buttons, and the list of changes Begone made." data-say="See and clear what Begone keeps for itself, check for updates, and undo any change it made: apps ended, startup items and mic, camera or location access.">Settings</button>
           </div>
           <div class="screen" id="p-screen" role="tabpanel" aria-labelledby="t-overview">
             <div class="frame">
@@ -315,9 +318,38 @@
         <h2 id="get-title">Get Begone for Windows.</h2>
         <p>Free and open source. A few megabytes, built in Rust on Windows’ own web view. It updates itself from each new release.</p>
         <p class="get-links">
-          <a class="btn btn-primary" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases/latest">Download the latest release</a>
+          <span class="dl">
+            <a class="dl-btn" id="dl-btn" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases/latest">Download for Windows<small id="dl-ver"></small></a>
+            <span class="dl-count" id="dl-count" hidden><b id="dl-n"></b> downloads</span>
+          </span>
           <a class="get-src" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone">Source on GitHub</a>
         </p>
+      </div>
+    </section>
+
+    <!-- Feedback -->
+    <section class="section feedback" id="feedback" aria-labelledby="fb-title">
+      <div class="wrap fb-in">
+        <div>
+          <h2 id="fb-title">How is Begone working for you?</h2>
+          <p class="section-lede">Rate it and say what to fix or add. Your note opens as a GitHub issue marked feedback, so it’s read and answered in the open.</p>
+        </div>
+        <form class="fb" id="fb">
+          <fieldset class="stars" id="stars">
+            <legend>Your rating</legend>
+            <input type="radio" name="stars" id="s5" value="5"><label for="s5" title="5 stars">★</label>
+            <input type="radio" name="stars" id="s4" value="4"><label for="s4" title="4 stars">★</label>
+            <input type="radio" name="stars" id="s3" value="3"><label for="s3" title="3 stars">★</label>
+            <input type="radio" name="stars" id="s2" value="2"><label for="s2" title="2 stars">★</label>
+            <input type="radio" name="stars" id="s1" value="1"><label for="s1" title="1 star">★</label>
+          </fieldset>
+          <label class="fb-label" for="fb-text">Your review</label>
+          <textarea id="fb-text" rows="5" maxlength="2000" placeholder="What works, what doesn’t, what you’d like next"></textarea>
+          <div class="fb-foot">
+            <p class="fb-note" id="fb-note">Needs a free GitHub account to post.</p>
+            <button class="btn btn-primary" type="submit" id="fb-send" disabled>Send feedback</button>
+          </div>
+        </form>
       </div>
     </section>
   </main>
@@ -329,6 +361,6 @@
     </div>
   </footer>
 
-  <script src="script.js?v=4" defer></script>
+  <script src="script.js?v=7" defer></script>
 </body>
 </html>

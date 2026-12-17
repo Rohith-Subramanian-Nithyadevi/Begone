@@ -790,6 +790,21 @@
   }
   $("upd-check").addEventListener("click", checkUpdate);
 
+  // Feedback: stars and a review, opened as a GitHub issue to post.
+  (() => {
+    const form = $("fb");
+    const stars = () => Number((form.querySelector('input[name="stars"]:checked') || {}).value || 0);
+    form.addEventListener("change", () => { $("fb-send").disabled = !stars(); });
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!stars()) return;
+      try {
+        await call("send_feedback", { stars: stars(), review: $("fb-text").value });
+        $("fb-note").textContent = "Opened in your browser. Press Submit there to post it. Thank you!";
+      } catch (err) { toast(err.message); }
+    });
+  })();
+
   B.addView("settings", {
     enter: () => { renderSettings(); loadStored(); if (window.BegoneFetchBar) window.BegoneFetchBar.refresh(); },
     render: renderSettings,

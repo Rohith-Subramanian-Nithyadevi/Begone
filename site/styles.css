@@ -1,9 +1,30 @@
-/* Begone landing page. Everything but headlines and reasons uses Segoe UI. */
+/* Begone landing page. Poppins throughout, bundled with the site. */
 
 @font-face {
-  font-family: "Newsreader";
-  src: url("assets/fonts/newsreader.woff2") format("woff2");
-  font-weight: 200 800;
+  font-family: "Poppins";
+  src: url("assets/fonts/poppins-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("assets/fonts/poppins-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("assets/fonts/poppins-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("assets/fonts/poppins-700.woff2") format("woff2");
+  font-weight: 700;
   font-style: normal;
   font-display: swap;
 }
@@ -12,7 +33,7 @@
    dark "Autumn Shedding" (bark-charcoal, moss for caches, amber for leftovers)
    and light "Sunlight & Stone" (parchment, slate-green ink, terracotta and
    leaf-green pills, a faint leaf drawing). Headlines and reasons are set in
-   Newsreader, a reading serif. */
+   Poppins, like everything else. */
 :root {
   color-scheme: dark;
 
@@ -53,9 +74,9 @@
 
   --shade: #000;
 
-  --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --display: "Newsreader", "Sitka Heading", Charter, Georgia, serif;
-  --serif: "Newsreader", "Sitka Text", "Iowan Old Style", Charter, Georgia, serif;
+  --ui: "Poppins", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --display: "Poppins", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --serif: "Poppins", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
 
   --wrap: 1160px;
   --gutter: clamp(20px, 4vw, 40px);
@@ -727,3 +748,46 @@ kbd {
   :root:not([data-theme="dark"]) .theme-btn .sun { display: block; }
   :root:not([data-theme="dark"]) .theme-btn .moon { display: none; }
 }
+
+/* Download button with its running count, one joined piece */
+.dl { display: inline-flex; align-items: stretch; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
+.dl-btn { display: inline-flex; align-items: baseline; gap: 8px; padding: 13px 20px; background: var(--accent); color: var(--accent-ink); font-weight: 650; text-decoration: none; transition: background-color 160ms ease; }
+.dl-btn:hover { background: var(--accent-hi); }
+.dl-btn small { font-weight: 500; opacity: 0.75; font-size: 13px; }
+.dl-count { display: inline-flex; align-items: center; gap: 5px; padding: 0 16px; background: color-mix(in srgb, var(--accent) 12%, var(--panel)); color: var(--ink-2); font-size: 14px; font-variant-numeric: tabular-nums; border-left: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.dl-count b { color: var(--ink); font-weight: 650; }
+
+/* Feedback */
+.fb-in { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(28px, 5vw, 72px); align-items: start; }
+.fb { display: grid; gap: 12px; padding: clamp(20px, 3vw, 28px); border-radius: 18px; background: var(--panel); border: 1px solid var(--line); }
+.stars { display: inline-flex; flex-direction: row-reverse; justify-content: flex-end; gap: 4px; border: 0; padding: 0; margin: 0; }
+.stars legend { font-size: 14px; color: var(--ink-2); margin-bottom: 6px; padding: 0; width: 100%; }
+.stars input { position: absolute; opacity: 0; pointer-events: none; }
+.stars label { font-size: 32px; line-height: 1; color: var(--line-strong); cursor: pointer; transition: color 120ms ease, transform 120ms ease; }
+.stars label:hover, .stars label:hover ~ label, .stars input:checked ~ label { color: var(--leftover); }
+.stars label:hover { transform: scale(1.12); }
+.stars input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.fb-label { font-size: 14px; color: var(--ink-2); }
+.fb textarea { width: 100%; resize: vertical; min-height: 120px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: 16px/1.5 var(--ui); }
+.fb textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent); }
+.fb-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.fb-note { color: var(--muted); font-size: 13px; }
+.fb button:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (max-width: 900px) { .fb-in { grid-template-columns: 1fr; } }
+
+/* Try it: the drive bar and the holding area stay in view while the example
+   findings scroll past; once the last finding goes by, the whole demo moves on. */
+.demo-top {
+  position: sticky; top: 64px; z-index: 3;
+  margin: calc(-1 * clamp(20px, 3vw, 32px)) calc(-1 * clamp(20px, 3vw, 32px)) 0;
+  padding: clamp(20px, 3vw, 32px) clamp(20px, 3vw, 32px) 16px;
+  border-radius: 22px 22px 0 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.demo .hold { position: sticky; top: calc(64px + var(--demo-top, 150px) + 16px); }
+.demo-grid { margin-top: 20px; }
+@media (max-width: 900px) {
+  .demo .hold { position: static; }
+}
+.dl-count[hidden] { display: none; }

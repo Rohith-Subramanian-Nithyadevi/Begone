@@ -604,3 +604,56 @@
     say();
   });
 })();
+
+/* Downloads: the newest release's zip, and how many times Begone was downloaded. */
+(() => {
+  const btn = document.getElementById('dl-btn');
+  if (!btn || !window.fetch) return;
+  fetch('https://api.github.com/repos/Rohith-Subramanian-Nithyadevi/Begone/releases?per_page=100')
+    .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((releases) => {
+      const zips = (r) => (r.assets || []).filter((a) => /\.zip$/i.test(a.name));
+      const total = releases.reduce((n, r) => n + zips(r).reduce((m, a) => m + (a.download_count || 0), 0), 0);
+      const latest = releases.find((r) => !r.draft && !r.prerelease && zips(r).length);
+      if (latest) {
+        btn.href = zips(latest)[0].browser_download_url;
+        document.getElementById('dl-ver').textContent = latest.tag_name;
+      }
+      if (total > 0) {
+        document.getElementById('dl-n').textContent = total.toLocaleString();
+        document.getElementById('dl-count').hidden = false;
+      }
+    })
+    .catch(() => { /* offline or rate-limited: the button still opens the releases page */ });
+})();
+
+/* Feedback: stars and a review, sent as a GitHub issue marked feedback. */
+(() => {
+  const form = document.getElementById('fb');
+  if (!form) return;
+  const text = document.getElementById('fb-text');
+  const send = document.getElementById('fb-send');
+  const stars = () => Number((form.querySelector('input[name="stars"]:checked') || {}).value || 0);
+  const update = () => { send.disabled = !stars(); };
+  form.addEventListener('change', update);
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const n = stars();
+    if (!n) return;
+    const review = text.value.trim();
+    const title = `Feedback: ${'★'.repeat(n)}${'☆'.repeat(5 - n)}${review ? ' ' + review.split('\n')[0].slice(0, 60) : ''}`;
+    const body = `**Rating:** ${n} of 5\n\n${review || '(no review written)'}\n\n_Sent from the Begone website._`;
+    const url = 'https://github.com/Rohith-Subramanian-Nithyadevi/Begone/issues/new'
+      + '?labels=feedback&title=' + encodeURIComponent(title) + '&body=' + encodeURIComponent(body);
+    window.open(url, '_blank', 'noopener');
+    document.getElementById('fb-note').textContent = 'Opened on GitHub. Press Submit there to post it. Thank you!';
+  });
+})();
+
+/* Try it: let the holding area sit just under the pinned drive bar. */
+(() => {
+  const top = document.getElementById('demo-top');
+  const demo = document.getElementById('demo');
+  if (!top || !demo || !window.ResizeObserver) return;
+  new ResizeObserver(() => demo.style.setProperty('--demo-top', top.offsetHeight + 'px')).observe(top);
+})();

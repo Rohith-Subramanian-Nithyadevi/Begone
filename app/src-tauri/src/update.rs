@@ -13,6 +13,52 @@ use std::sync::Mutex;
 
 pub const REPO: &str = "Rohith-Subramanian-Nithyadevi/Begone";
 
+/// The GitHub page that starts a feedback issue with the stars and review
+/// filled in. Only this repository's own address is ever built here.
+pub fn feedback_url(stars: u8, review: &str) -> String {
+    let stars = stars.clamp(1, 5) as usize;
+    let review = review.trim();
+    let first = review.lines().next().unwrap_or("");
+    let short: String = first.chars().take(60).collect();
+    let title = format!(
+        "Feedback: {}{}{}",
+        "★".repeat(stars),
+        "☆".repeat(5 - stars),
+        if short.is_empty() {
+            String::new()
+        } else {
+            format!(" {short}")
+        }
+    );
+    let body = format!(
+        "**Rating:** {stars} of 5\n\n{}\n\n_Sent from Begone {} on Windows._",
+        if review.is_empty() {
+            "(no review written)"
+        } else {
+            review
+        },
+        current()
+    );
+    format!(
+        "https://github.com/{REPO}/issues/new?labels=feedback&title={}&body={}",
+        encode(&title),
+        encode(&body)
+    )
+}
+
+/// Percent-encode everything but letters, digits and `-_.~`.
+fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 3);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 pub fn current() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
@@ -525,5 +571,20 @@ mod tests {
 
         std::env::remove_var("BEGONE_UPDATE_FEED");
         let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    #[test]
+    fn feedback_link_is_this_repos_and_encoded() {
+        let url = super::feedback_url(4, "Love it & more\nsecond line");
+        assert!(url.starts_with("https://github.com/Rohith-Subramanian-Nithyadevi/Begone/issues/new?labels=feedback&title="));
+        assert!(url.contains("Love%20it%20%26%20more"));
+        assert!(!url.contains(' '));
+        assert!(
+            url.contains("Rating%3A%2A%2A%204%20of%205")
+                || url.contains("%2A%2ARating%3A%2A%2A%204%20of%205")
+        );
     }
 }

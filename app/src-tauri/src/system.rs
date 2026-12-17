@@ -303,6 +303,40 @@ pub fn start_program(path: &Path) -> Result<(), String> {
 }
 
 /// Open a file or folder the way double-clicking it in File Explorer would.
+/// Open a web address in the default browser. Only https addresses.
+pub fn open_url(url: &str) -> Result<(), String> {
+    if !url.starts_with("https://") {
+        return Err("Only web addresses can be opened.".into());
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+        // SAFETY: valid strings for the duration of the call.
+        let r = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &HSTRING::from(url),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            )
+        };
+        if r.0 as isize > 32 {
+            Ok(())
+        } else {
+            Err("Windows couldn't open your browser.".into())
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err("Opening links works on Windows.".into())
+    }
+}
+
 pub fn open_path(path: &Path) -> Result<(), String> {
     std::fs::symlink_metadata(path)
         .map_err(|_| format!("{} isn't there any more.", path.display()))?;

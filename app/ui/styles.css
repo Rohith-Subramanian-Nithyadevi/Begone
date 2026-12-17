@@ -1,3 +1,32 @@
+@font-face {
+  font-family: "Poppins";
+  src: url("fonts/poppins-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("fonts/poppins-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("fonts/poppins-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Poppins";
+  src: url("fonts/poppins-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 /* Begone desktop app.
  *
  * Two themes, following Windows' light or dark mode:
@@ -58,9 +87,9 @@
   --shadow: rgba(0, 0, 0, 0.6);
   --scrim: rgba(8, 9, 6, 0.66);
 
-  --ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --ui: "Poppins", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --display: "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  --serif: "Sitka Heading", "Sitka Text", "Sitka", Cambria, Georgia, serif;
+  --serif: "Poppins", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
   --serif-text: "Sitka Text", "Sitka", Cambria, Georgia, serif;
 
   --r-sm: 6px;
@@ -826,3 +855,17 @@ kbd { padding: 2px 7px 3px; border-radius: 6px; background: var(--raised); borde
 }
 .devices > .seg { grid-column: 1 / -1; justify-self: start; margin-bottom: 0; }
 .devices > .device { grid-column: 1 / -1; }
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Feedback in Settings */
+.fb { display: grid; gap: 10px; margin-top: 10px; }
+.stars { display: inline-flex; flex-direction: row-reverse; justify-content: flex-end; gap: 2px; border: 0; padding: 0; margin: 0; }
+.stars input { position: absolute; opacity: 0; pointer-events: none; }
+.stars label { font-size: 26px; line-height: 1; color: var(--line-strong); cursor: pointer; transition: color 120ms ease; }
+.stars label:hover, .stars label:hover ~ label, .stars input:checked ~ label { color: var(--leftover); }
+.stars input:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.fb textarea { width: 100%; resize: vertical; padding: 10px 12px; border-radius: var(--r); border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: 14px/1.5 var(--ui); }
+.fb textarea:focus { outline: none; border-color: var(--accent); }
+.fb-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.fb-foot .fine { margin: 0; }

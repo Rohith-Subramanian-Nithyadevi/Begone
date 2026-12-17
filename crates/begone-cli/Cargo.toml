@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 description = "Command-line front end for Begone"
 
+[lib]
+name = "begone_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "begone"
 path = "src/main.rs"
