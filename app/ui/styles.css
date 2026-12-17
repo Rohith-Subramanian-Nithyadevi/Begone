@@ -233,8 +233,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   flex-direction: column;
   padding: 18px 12px 14px;
 }
-.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 22px; font: 600 20px var(--serif); letter-spacing: 0; }
-.mark { width: 28px; height: 28px; border-radius: 7px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 10px 22px; font: 600 19px var(--serif); letter-spacing: 0; }
+.mark { flex: none; width: 28px; height: 28px; border-radius: 7px; box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent); }
 .mark rect { fill: #000; }
 .nav { display: grid; gap: 2px; }
 .nav-item {
