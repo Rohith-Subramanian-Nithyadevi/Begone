@@ -781,6 +781,15 @@
   // ---------------------------------------------------------------- Start
 
   call("load_state", { key: "changes" }).then((c) => { if (Array.isArray(c)) changes = c; }).catch(swallow);
+  // A quiet look for a newer release soon after starting: only the sidebar's
+  // "Update" mark shows it, and nothing downloads until you choose to.
+  setTimeout(async () => {
+    if (update.state !== "idle" && update.state) return;
+    try {
+      const info = await call("update_check");
+      if (info.newer && (!update.state || update.state === "idle")) { update = { state: "available", info }; renderSettings(); }
+    } catch (e) { /* offline or rate-limited: try again next start */ }
+  }, 20000);
   // The mic and camera dot in the sidebar, and Fetch's index when Begone has the rights to read it fast.
   setTimeout(() => { loadPrivacy(); if (B.state.info && B.state.info.elevated) startIndex(false); }, 1500);
 
