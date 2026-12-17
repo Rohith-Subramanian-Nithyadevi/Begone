@@ -1,9 +1,11 @@
 name: Desktop app
 
+# The long end-to-end test: build, open the app, scan, take the website's
+# screenshots. Runs for each release tag, or by hand from the Actions tab
+# ("Run workflow"). Ordinary pushes get only the quick CI checks.
 on:
   push:
-    branches: [main, desktop-app, desktop-app-v2, desktop-app-v3, desktop-app-v4, fetch-bar-glass, lean-memory, fetch-glass-2, fetch-icons]
-  pull_request:
+    tags: ["v*"]
   workflow_dispatch:
 
 jobs:
