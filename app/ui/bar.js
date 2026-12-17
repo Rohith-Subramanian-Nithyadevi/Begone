@@ -20,7 +20,7 @@
   // In a browser (no app), a little sample data so the bar can be looked at.
   const now = Math.floor(Date.now() / 1000);
   const demo = {
-    bar_info: () => ({ shortcut: "Super+Space", onDesktop: true, copilotKey: false, zoom: 1 }),
+    bar_info: () => ({ shortcut: "Ctrl+Space", onDesktop: true, copilotKey: false, zoom: 1 }),
     search_status: () => ({ state: "ready", files: 1204332, live: true }),
     search_query: ({ query, kind }) => {
       const hits = [

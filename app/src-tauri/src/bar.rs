@@ -3,7 +3,7 @@
 //! the Fetch screen, so it shares its speed.
 //!
 //! How it opens:
-//! - a keyboard shortcut (Win+Space unless changed), while Begone runs;
+//! - a keyboard shortcut (Ctrl+Space unless changed), while Begone runs;
 //! - the Copilot key, caught by a keyboard hook while Begone runs, when the
 //!   user turns that on;
 //! - `begone-app.exe --bar`, which is what the packaged app's "Fetch" entry
@@ -25,9 +25,9 @@ pub const MAX_WIDTH: f64 = 1280.0;
 /// How far the bar's size can be turned down and up (the page's zoom).
 pub const MIN_ZOOM: f64 = 0.8;
 pub const MAX_ZOOM: f64 = 1.4;
-pub const DEFAULT_SHORTCUT: &str = "Super+Space";
-/// The default before Win+Space; a bar still on it moves to the new one.
-const OLD_DEFAULT: &str = "Ctrl+Alt+Space";
+pub const DEFAULT_SHORTCUT: &str = "Ctrl+Space";
+/// Earlier defaults; a bar still on one that nobody picked moves to the new one.
+const OLD_DEFAULTS: [&str; 2] = ["Ctrl+Alt+Space", "Super+Space"];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -36,7 +36,7 @@ pub struct Prefs {
     pub on_desktop: bool,
     /// The bar stays above other windows instead.
     pub on_top: bool,
-    /// Global shortcut, like "Super+Space" (Win+Space). None turns it off.
+    /// Global shortcut, like "Ctrl+Space". None turns it off.
     pub shortcut: Option<String>,
     /// The shortcut was picked in settings, not left at the default.
     pub shortcut_chosen: bool,
@@ -114,7 +114,12 @@ pub fn prefs() -> Prefs {
             .and_then(|f| std::fs::read(f).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        if !loaded.shortcut_chosen && loaded.shortcut.as_deref() == Some(OLD_DEFAULT) {
+        if !loaded.shortcut_chosen
+            && loaded
+                .shortcut
+                .as_deref()
+                .is_some_and(|s| OLD_DEFAULTS.contains(&s))
+        {
             loaded.shortcut = Some(DEFAULT_SHORTCUT.into());
         }
         // Widths left from the old, wider defaults go back to the new one.
@@ -478,6 +483,7 @@ pub fn step_done(app: &AppHandle, gen: u64, late: bool) -> bool {
             if focus {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
+                to_front(&w);
             }
             let mode = *MODE.lock().unwrap();
             let _ = app.emit_to("bar", "bar-shown", mode);
@@ -955,6 +961,66 @@ fn frameless(w: &WebviewWindow) {
 /// draws a faint caption (an icon and a close button) and its thin window
 /// border wherever the glass's soft edges let the screen show through, and
 /// may add its own fade on top of the bar's.
+/// Put the summoned bar over every window and give it the keyboard.
+///
+/// Windows only lets the app that owns the foreground hand it over, so a
+/// plain focus request fails when the bar was opened from a keyboard hook (the
+/// Copilot key, Win+Space): the bar would sit behind what you were using. For
+/// the moment of the switch, share input with the window in front, as
+/// launchers do, and keep the bar in the top-most layer.
+fn to_front(w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+            SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        // SAFETY: plain calls on this window and the one in front; the input
+        // sharing is undone before returning.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+            let front = GetForegroundWindow();
+            if front == hwnd {
+                return;
+            }
+            let me = GetCurrentThreadId();
+            let theirs = if front.0.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(front, None)
+            };
+            let shared =
+                theirs != 0 && theirs != me && AttachThreadInput(me, theirs, true).as_bool();
+            let _ = BringWindowToTop(hwnd);
+            let got = SetForegroundWindow(hwnd).as_bool();
+            let _ = SetFocus(Some(hwnd));
+            if shared {
+                let _ = AttachThreadInput(me, theirs, false);
+            }
+            crate::log_line(&format!(
+                "bar: brought to front ({})",
+                if got || GetForegroundWindow() == hwnd {
+                    "has focus"
+                } else {
+                    "Windows kept focus elsewhere"
+                }
+            ));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = w;
+}
+
 fn no_frame(w: &WebviewWindow) {
     #[cfg(windows)]
     if let Ok(hwnd) = w.hwnd() {
@@ -1397,7 +1463,7 @@ pub mod keys {
         #[cfg(windows)]
         std::thread::spawn(|| {
             use windows::Win32::UI::Input::KeyboardAndMouse::{
-                SendInput, INPUT, VIRTUAL_KEY, VK_F23, VK_LSHIFT, VK_LWIN, VK_SPACE,
+                SendInput, INPUT, VIRTUAL_KEY, VK_F23, VK_LCONTROL, VK_LSHIFT, VK_LWIN, VK_SPACE,
             };
             let send = |keys: &[(VIRTUAL_KEY, bool)]| {
                 let list: Vec<INPUT> = keys
@@ -1417,23 +1483,22 @@ pub mod keys {
                 ));
             };
             std::thread::sleep(std::time::Duration::from_millis(800));
-            crate::log_line("bar test: pressing Win+Space");
-            let before = SEEN.load(Ordering::Relaxed);
+            crate::log_line("bar test: pressing Ctrl+Space");
             send(&[
-                (VK_LWIN, false),
+                (VK_LCONTROL, false),
                 (VK_SPACE, false),
                 (VK_SPACE, true),
-                (VK_LWIN, true),
+                (VK_LCONTROL, true),
             ]);
             std::thread::sleep(std::time::Duration::from_millis(700));
             // Build machines run without an input desktop, so a keyboard hook
             // there never sees keys, typed or sent. Then open the bar the way
             // the hook would, so the rest of the bar still gets tested.
-            if SEEN.load(Ordering::Relaxed) == before {
-                crate::log_line("bar test: the keyboard hook saw no keys on this machine; opening the bar as Win+Space would");
+            if !super::SUMMONED.load(Ordering::SeqCst) {
+                crate::log_line("bar test: the shortcut didn't reach the app on this machine; opening the bar as it would");
                 if let Some(app) = APP.get() {
                     let handle = app.clone();
-                    let _ = app.run_on_main_thread(move || super::toggle(&handle, "Win+Space"));
+                    let _ = app.run_on_main_thread(move || super::toggle(&handle, "shortcut"));
                 }
             }
             // Leave the page time to search and take its pictures first.
