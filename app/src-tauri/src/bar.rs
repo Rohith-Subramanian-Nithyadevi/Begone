@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUr
 /// window is exactly the bar: Windows rounds its corners and blurs behind it.
 pub const COLLAPSED: f64 = 56.0;
 /// The window's width until it's resized; the bar fills it.
-pub const DEFAULT_WIDTH: f64 = 680.0;
+pub const DEFAULT_WIDTH: f64 = 640.0;
 pub const MIN_WIDTH: f64 = 420.0;
 pub const MAX_WIDTH: f64 = 1280.0;
 /// How far the bar's size can be turned down and up (the page's zoom).
@@ -116,6 +116,10 @@ pub fn prefs() -> Prefs {
             .unwrap_or_default();
         if !loaded.shortcut_chosen && loaded.shortcut.as_deref() == Some(OLD_DEFAULT) {
             loaded.shortcut = Some(DEFAULT_SHORTCUT.into());
+        }
+        // Widths left from the old, wider defaults go back to the new one.
+        if loaded.width.is_some_and(|w| w >= 760.0) {
+            loaded.width = None;
         }
         *g = Some(loaded);
     }
@@ -238,7 +242,7 @@ fn default_place(app: &AppHandle) -> (f64, f64) {
         let s = m.scale_factor();
         let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
         let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
-        return (mx + (mw - width()) / 2.0, my + mh * 0.2);
+        return (mx + (mw - width()) / 2.0, my + mh * 0.26);
     }
     (300.0, 160.0)
 }
@@ -266,11 +270,14 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
         .build();
     match built {
         Ok(w) => {
+            frameless(&w);
             no_frame(&w);
             shape(&w);
-            let can = set_blur(&w, false);
-            BLUR.store(can, Ordering::SeqCst);
-            crate::log_line(&format!("bar: live blur {}", if can { "ready" } else { "not offered" }));
+            // The page draws a pill with round ends. Windows' live blur only
+            // follows its own small corner, so it stays off and the window
+            // stays clear and square around the pill.
+            set_blur(&w, false);
+            BLUR.store(false, Ordering::SeqCst);
             if (zoom() - 1.0).abs() > 0.001 {
                 let _ = w.set_zoom(zoom());
             }
@@ -283,28 +290,14 @@ pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
     }
 }
 
-fn on_some_monitor(app: &AppHandle, x: f64, y: f64) -> bool {
-    app.available_monitors().is_ok_and(|ms| {
-        ms.iter().any(|m| {
-            let s = m.scale_factor();
-            let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
-            let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
-            x + 60.0 > mx && x < mx + mw - 60.0 && y >= my - 10.0 && y < my + mh - 40.0
-        })
-    })
-}
 
-/// Where the bar rests on the desktop: where it was left, or near the top.
+/// Where the bar rests on the desktop: centred, a quarter of the way down the main screen.
 fn desk_place(app: &AppHandle) -> (f64, f64) {
-    let p = prefs();
-    match (p.x, p.y) {
-        (Some(x), Some(y)) if on_some_monitor(app, x, y) => (x, y),
-        _ => default_place(app),
-    }
+    default_place(app)
 }
 
 /// Where the bar pops up when called: centred on the screen the pointer is
-/// on, a little above the middle, like a launcher.
+/// on, a quarter of the way down, like Spotlight.
 fn pop_place(app: &AppHandle) -> (f64, f64) {
     let monitor = app
         .cursor_position()
@@ -315,7 +308,7 @@ fn pop_place(app: &AppHandle) -> (f64, f64) {
         let s = m.scale_factor();
         let (mx, my) = (m.position().x as f64 / s, m.position().y as f64 / s);
         let (mw, mh) = (m.size().width as f64 / s, m.size().height as f64 / s);
-        return (mx + (mw - width()) / 2.0, my + mh * 0.24);
+        return (mx + (mw - width()) / 2.0, my + mh * 0.26);
     }
     (300.0, 200.0)
 }
@@ -604,6 +597,11 @@ fn rest(w: &WebviewWindow, p: &Prefs) {
 pub static HOLD: AtomicBool = AtomicBool::new(false);
 
 pub fn on_blur(app: &AppHandle) {
+    // Losing focus brings Windows' title bar style back; take it off again
+    // before the bar fades, so no frame shows around the pill.
+    if let Some(w) = app.get_webview_window("bar") {
+        no_frame(&w);
+    }
     if HOLD.load(Ordering::SeqCst) {
         return;
     }
@@ -907,6 +905,42 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// Keep Windows from ever drawing a frame on the bar. The window library
+/// puts the title-bar style back when focus changes, so rather than chase
+/// it, the bar answers Windows' frame questions itself: the whole window is
+/// the page (WM_NCCALCSIZE), and no frame is painted when it gains or loses
+/// focus (WM_NCACTIVATE, WM_NCPAINT).
+fn frameless(w: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = w.hwnd() {
+        use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
+        use windows::Win32::UI::WindowsAndMessaging::{WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCPAINT};
+
+        unsafe extern "system" fn proc(
+            hwnd: HWND,
+            msg: u32,
+            wp: WPARAM,
+            lp: LPARAM,
+            _id: usize,
+            _data: usize,
+        ) -> LRESULT {
+            match msg {
+                WM_NCCALCSIZE if wp.0 != 0 => LRESULT(0),
+                WM_NCPAINT => LRESULT(0),
+                // Says "handled" without letting Windows repaint a caption.
+                WM_NCACTIVATE => LRESULT(1),
+                // SAFETY: passes the message on untouched.
+                _ => unsafe { DefSubclassProc(hwnd, msg, wp, lp) },
+            }
+        }
+        // SAFETY: the bar's window lives as long as the app; the callback is
+        // a plain function with no captured state.
+        let ok = unsafe { SetWindowSubclass(hwnd, Some(proc), 0xBA2, 0) }.as_bool();
+        crate::log_line(&format!("bar: frame {}", if ok { "kept off for good" } else { "hook failed" }));
+    }
+}
+
 /// Takes every trace of a window frame off the bar. Without this, Windows
 /// draws a faint caption (an icon and a close button) and its thin window
 /// border wherever the glass's soft edges let the screen show through, and
@@ -916,7 +950,7 @@ fn no_frame(w: &WebviewWindow) {
     if let Ok(hwnd) = w.hwnd() {
         use windows::Win32::Graphics::Dwm::{
             DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
-            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+            DWMWA_TRANSITIONS_FORCEDISABLED, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
         };
         let size = |n: usize| n as u32;
         // SAFETY: each value lives for the call and its size is passed along.
@@ -928,7 +962,7 @@ fn no_frame(w: &WebviewWindow) {
                 &border as *const _ as _,
                 size(std::mem::size_of_val(&border)),
             );
-            let corners = DWMWCP_ROUND;
+            let corners = DWMWCP_DONOTROUND;
             let _ = DwmSetWindowAttribute(
                 hwnd,
                 DWMWA_WINDOW_CORNER_PREFERENCE,
