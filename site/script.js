@@ -354,16 +354,16 @@
 
       emptySearchEl.hidden = true;
 
-      const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 5;
-      const visibleFolders = limitDefault ? matchedFolders.slice(0, 5) : matchedFolders;
+      const limitDefault = !tokens.length && !showAllDefault && matchedFolders.length > 4;
+      const visibleFolders = limitDefault ? matchedFolders.slice(0, 4) : matchedFolders;
 
-      if (!tokens.length && matchedFolders.length > 5) {
+      if (!tokens.length && matchedFolders.length > 4) {
         indexHintEl.hidden = false;
         if (showAllDefault) {
           indexHintTextEl.textContent = `Showing all ${matchedFolders.length} indexed folders`;
-          showAllBtn.textContent = 'Show top 5';
+          showAllBtn.textContent = 'Show top 4';
         } else {
-          indexHintTextEl.textContent = `Showing 5 of ${matchedFolders.length} indexed · Search to filter all`;
+          indexHintTextEl.textContent = `Showing 4 of ${matchedFolders.length} indexed · Search to filter all`;
           showAllBtn.textContent = 'Show all';
         }
       } else {
