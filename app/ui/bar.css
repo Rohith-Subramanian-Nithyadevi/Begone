@@ -270,7 +270,6 @@ body.up .body[hidden] { display: none; }
 }
 .item[aria-selected="true"] { background: var(--sel); color: var(--sel-ink); }
 .item[aria-selected="true"] .sub, .item[aria-selected="true"] .when { color: rgba(255, 255, 255, 0.78); }
-.item[aria-selected="true"] .nm mark { text-decoration-color: rgba(255, 255, 255, 0.9); }
 
 .tile {
   width: 32px;
@@ -296,7 +295,7 @@ body.up .body[hidden] { display: none; }
 .txt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .nm, .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nm { font: 600 14px/1.25 var(--ui); }
-.nm mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; text-decoration-thickness: 2px; }
+.nm mark { background: none; color: inherit; font-weight: 700; text-decoration: none; }
 .sub { font: 400 12px/1.25 var(--ui); color: var(--ink-2); }
 .when { font: 400 12px/1 var(--ui); color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
 

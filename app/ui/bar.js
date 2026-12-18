@@ -330,7 +330,7 @@
     } else {
       foot.replaceChildren(
         "Enter opens. Ctrl+Enter shows it in its folder. Drag one into any app to share it. ",
-        st.total > st.rows.length ? el("button", { type: "button", onclick: () => call("bar_open_main", { view: "fetch" }) }, `See all ${st.total.toLocaleString()} in Begone`) : null);
+        ...(st.total > st.rows.length ? [el("button", { type: "button", onclick: () => call("bar_open_main", { view: "fetch" }) }, `See all ${st.total.toLocaleString()} in Begone`)] : []));
     }
   }
 

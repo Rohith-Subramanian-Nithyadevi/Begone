@@ -23,8 +23,7 @@ body:
     validations:
       required: true
   - type: textarea
-    id: log
+    id: screens
     attributes:
-      label: Log (optional)
-      description: The end of %LOCALAPPDATA%\Begone\App\begone.log. Remove anything private first.
-      render: text
+      label: Screenshots (optional)
+      description: Paste or drag screenshots here. Crop out anything private first.

@@ -1193,6 +1193,13 @@ pub fn kind_of(low: &str, dir: bool) -> &'static str {
     }
 }
 
+/// Windows' Recent items folder: shortcuts to files you opened. They tell Fetch
+/// what you opened lately, but as results they'd show every file twice.
+fn is_recent_shortcut(path: &str) -> bool {
+    path.to_ascii_lowercase()
+        .contains(r"\microsoft\windows\recent\")
+}
+
 fn wanted(kind: Kind, low: &str, dir: bool) -> bool {
     match kind {
         Kind::All => true,
@@ -1325,6 +1332,13 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
                     }
                     let dir = e.flags & DIR != 0;
                     if !wanted(kind, low, dir) {
+                        return None;
+                    }
+                    // Only shortcuts need their folder looked up for this.
+                    if !dir
+                        && low.ends_with(".lnk")
+                        && v.path(i as u32).is_some_and(|p| is_recent_shortcut(&p))
+                    {
                         return None;
                     }
                     let mut score = u64::from(closeness(low, &whole, first)) << 40;
@@ -2553,5 +2567,13 @@ mod media_kind_tests {
             assert!(!wanted(Kind::Videos, a, false));
         }
         assert!(!wanted(Kind::Videos, "Movies", true));
+    }
+
+    #[test]
+    fn recent_items_shortcuts_are_left_out() {
+        assert!(super::is_recent_shortcut(
+            r"C:\Users\a\AppData\Roaming\Microsoft\Windows\Recent\notes.txt.lnk"
+        ));
+        assert!(!super::is_recent_shortcut(r"D:\Projects\Recent\notes.txt"));
     }
 }

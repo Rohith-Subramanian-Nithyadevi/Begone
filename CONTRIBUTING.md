@@ -6,9 +6,8 @@ Thanks for helping. Bug reports, ideas and pull requests are all welcome.
 
 Open an [issue](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/issues/new/choose)
 and pick a template. For a bug, say which version of Begone you have (Settings → Updates),
-your Windows version, what you did, and what happened. The app's log helps a lot: it is
-`%LOCALAPPDATA%\Begone\App\begone.log`. Look through it first and remove anything you
-don't want to share, such as folder names.
+your Windows version, what you did, and what happened. A screenshot helps a lot; crop out
+anything you don't want to share, such as folder names.
 
 Security problems go through [SECURITY.md](SECURITY.md), not public issues.
 
