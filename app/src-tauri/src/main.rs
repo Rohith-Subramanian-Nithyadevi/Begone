@@ -885,6 +885,54 @@ fn open_path(path: String) -> Result<(), String> {
     system::open_path(Path::new(&path))
 }
 
+/// The bar: drag a result out to another app (a chat, an upload box, a
+/// folder). The bar stays up during the drag and goes away after a drop.
+#[tauri::command]
+fn bar_drag(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    path: Option<String>,
+    app_id: Option<String>,
+) -> Result<bool, String> {
+    let target = match (path, app_id) {
+        (Some(p), _) => {
+            if std::fs::symlink_metadata(&p).is_err() {
+                return Err(format!("{p} isn't there any more."));
+            }
+            p
+        }
+        (None, Some(id)) => {
+            if !search::known_app(&id) {
+                return Err("That app isn't in the Start menu list.".into());
+            }
+            match id.strip_prefix(system::SHORTCUT_ID) {
+                Some(lnk) => lnk.to_string(),
+                None => format!(r"shell:AppsFolder\{id}"),
+            }
+        }
+        (None, None) => return Err("Nothing to drag.".into()),
+    };
+    #[cfg(windows)]
+    let handle = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    #[cfg(not(windows))]
+    let handle = 0isize;
+    bar::HOLD.store(true, std::sync::atomic::Ordering::SeqCst);
+    let result = system::drag_out(handle, &target);
+    bar::HOLD.store(false, std::sync::atomic::Ordering::SeqCst);
+    log_line(&format!(
+        "bar: drag out {}",
+        match &result {
+            Ok(true) => "dropped",
+            Ok(false) => "cancelled",
+            Err(_) => "failed",
+        }
+    ));
+    if let Ok(true) = result {
+        bar::dismiss(&app);
+    }
+    result
+}
+
 #[tauri::command]
 fn open_app(id: String) -> Result<(), String> {
     if !search::known_app(&id) {
@@ -1447,6 +1495,8 @@ fn main() {
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {
+            // Files an update renamed out of the way while Begone was closing.
+            std::thread::spawn(update::clear_old_files);
             // A copy run from an unzipped folder: list it in the Start menu.
             if std::env::var_os("BEGONE_AUTOSCAN").is_none() && !system::packaged() {
                 std::thread::spawn(system::ensure_start_menu_entry);
@@ -1559,6 +1609,7 @@ fn main() {
             update_check,
             update_install,
             send_feedback,
+            bar_drag,
             open_repo,
             bar_info,
             bar_set,

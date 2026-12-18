@@ -3,6 +3,8 @@ name = "begone-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Platform-independent analysis engine for Begone"
 
 [dependencies]

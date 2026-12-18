@@ -73,7 +73,7 @@
 
   const KINDS = [
     ["all", "Everything"], ["folders", "Folders"], ["documents", "Documents"], ["pictures", "Pictures"],
-    ["media", "Music and video"], ["programs", "Programs"], ["code", "Code"],
+    ["videos", "Videos"], ["audio", "Music and audio"], ["programs", "Programs"], ["code", "Code"],
   ];
   const fetchState = { kind: "all", seq: 0, results: null, sel: 0, status: null, started: false };
   const { fileTile } = window.BegoneTypes;

@@ -1,0 +1,30 @@
+name: Bug report
+description: Something in Begone doesn't work as it should.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Begone version
+      description: Settings → Updates shows it.
+      placeholder: "0.4.5"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "Windows 11 24H2"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Screenshots help.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: The end of %LOCALAPPDATA%\Begone\App\begone.log. Remove anything private first.
+      render: text

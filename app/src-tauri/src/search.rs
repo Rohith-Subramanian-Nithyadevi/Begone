@@ -1155,7 +1155,10 @@ pub enum Kind {
     Folders,
     Documents,
     Pictures,
+    /// Video and audio together (older screens ask for this).
     Media,
+    Videos,
+    Audio,
     Programs,
     Code,
 }
@@ -1173,8 +1176,14 @@ pub fn kind_of(low: &str, dir: bool) -> &'static str {
         | "ods" | "odp" | "rtf" | "epub" | "pages" | "key" | "numbers" => "document",
         "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "svg" | "heic" | "heif" | "tif"
         | "tiff" | "raw" | "cr2" | "nef" | "arw" | "psd" | "ico" => "picture",
-        "mp3" | "mp4" | "mkv" | "avi" | "mov" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "wmv"
-        | "webm" | "m4v" | "opus" => "media",
+        "mp4" | "mkv" | "avi" | "mov" | "wmv" | "webm" | "m4v" | "flv" | "f4v" | "mpg" | "mpeg"
+        | "mpe" | "m2v" | "m2ts" | "mts" | "vob" | "3gp" | "3g2" | "ogv" | "asf" | "rm"
+        | "rmvb" | "divx" | "xvid" | "dv" | "mxf" | "hevc" | "h264" | "h265" | "y4m" | "braw"
+        | "r3d" | "insv" => "video",
+        "mp3" | "wav" | "flac" | "m4a" | "aac" | "ogg" | "oga" | "opus" | "wma" | "aiff"
+        | "aif" | "aifc" | "alac" | "ape" | "wv" | "mka" | "mid" | "midi" | "amr" | "ac3"
+        | "dts" | "caf" | "au" | "snd" | "ra" | "m4b" | "m4r" | "mpc" | "spx" | "tta" | "dsf"
+        | "dff" | "weba" | "3ga" | "voc" | "8svx" | "gsm" | "mod" | "xm" | "it" | "s3m" => "audio",
         "exe" | "msi" | "lnk" | "appx" | "msix" | "bat" | "cmd" => "program",
         "rs" | "js" | "ts" | "tsx" | "jsx" | "py" | "java" | "c" | "cpp" | "h" | "hpp" | "cs"
         | "go" | "html" | "css" | "json" | "toml" | "yaml" | "yml" | "ipynb" | "kt" | "swift"
@@ -1190,7 +1199,9 @@ fn wanted(kind: Kind, low: &str, dir: bool) -> bool {
         Kind::Folders => dir,
         Kind::Documents => !dir && kind_of(low, false) == "document",
         Kind::Pictures => !dir && kind_of(low, false) == "picture",
-        Kind::Media => !dir && kind_of(low, false) == "media",
+        Kind::Media => !dir && matches!(kind_of(low, false), "video" | "audio"),
+        Kind::Videos => !dir && kind_of(low, false) == "video",
+        Kind::Audio => !dir && kind_of(low, false) == "audio",
         Kind::Programs => !dir && kind_of(low, false) == "program",
         Kind::Code => !dir && kind_of(low, false) == "code",
     }
@@ -2506,5 +2517,41 @@ mod tests {
             search(&format!("renamed-{name}"), Kind::All, 5).hits.len(),
             0
         );
+    }
+}
+
+#[cfg(test)]
+mod media_kind_tests {
+    use super::{kind_of, wanted, Kind};
+
+    #[test]
+    fn videos_and_audio_are_told_apart() {
+        for v in [
+            "trip.mp4",
+            "film.mkv",
+            "clip.mov",
+            "old.avi",
+            "rec.m2ts",
+            "phone.3gp",
+            "x.webm",
+        ] {
+            assert_eq!(kind_of(v, false), "video", "{v}");
+            assert!(wanted(Kind::Videos, v, false) && wanted(Kind::Media, v, false));
+            assert!(!wanted(Kind::Audio, v, false));
+        }
+        for a in [
+            "song.mp3",
+            "take.wav",
+            "album.flac",
+            "voice.m4a",
+            "note.opus",
+            "track.wma",
+            "tune.mid",
+        ] {
+            assert_eq!(kind_of(a, false), "audio", "{a}");
+            assert!(wanted(Kind::Audio, a, false) && wanted(Kind::Media, a, false));
+            assert!(!wanted(Kind::Videos, a, false));
+        }
+        assert!(!wanted(Kind::Videos, "Movies", true));
     }
 }

@@ -1,8 +1,10 @@
 [package]
 name = "begone-app"
-version = "0.4.4"
+version = "0.4.5"
 edition = "2021"
 rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Rohith-Subramanian-Nithyadevi/Begone"
 description = "Begone desktop app: see where your space goes, read the reasons, clean up through an undo-able holding area"
 publish = false
 
@@ -32,7 +34,7 @@ tauri-plugin-global-shortcut = "2"
 # Drives, administrator rights, and CI's screenshots (WebView2's own capture).
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Storage_Packaging_Appx", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_RestartManager", "Win32_Security_Authorization", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Memory"] }
+windows = { version = "0.62", features = ["Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_Security", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Input_KeyboardAndMouse", "Win32_System_LibraryLoader", "Win32_Storage_Packaging_Appx", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_System_RestartManager", "Win32_Security_Authorization", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Memory", "Win32_System_Ole"] }
 winreg = "0.56"
 
 [profile.release]

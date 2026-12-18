@@ -1,10 +1,45 @@
-# Begone
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img alt="Begone" src="docs/assets/logo-light.svg" width="420">
+  </picture>
+</p>
 
-**A Windows storage cleaner that knows *why* something can go.**
+🧹 **Begone** is a Windows storage cleaner that knows *why* something can go, plus a fast
+search bar (Ctrl + Space) for your files, folders and apps.
+
+[![Latest release](https://img.shields.io/github/v/release/Rohith-Subramanian-Nithyadevi/Begone?label=release&color=2ea44f)](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Rohith-Subramanian-Nithyadevi/Begone/total?label=downloads)](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases)
+[![Windows 10 | 11](https://img.shields.io/badge/windows-10%20%7C%2011-0078d4)](https://begone.vercel.app)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust%20%2B%20Tauri-b7410e)](https://github.com/Rohith-Subramanian-Nithyadevi/Begone)
+[![CI](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/actions/workflows/ci.yml/badge.svg)](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+See screenshots and try it in your browser on **[begone.vercel.app](https://begone.vercel.app)**.
+
+Begone is free and open source, **built in the open and shaped by your feedback**. Found a bug
+or have an idea? [Open an issue](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/issues/new/choose),
+and if it helps you, [give it a star](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/stargazers).
+
+> **Nothing is deleted on its own.** Everything you remove goes to a holding area first and can be
+> put back with one click. [How Begone decides →](#how-it-works)
+
+## ⚙️ Installation
+
+Download **[Begone-setup.exe](https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases/latest/download/Begone-setup.exe)**
+and run it. It installs for your account only (no administrator needed), adds Begone to the
+Start menu, and updates itself from Settings → Updates.
+
+Windows may show *“Windows protected your PC”* because the app isn't code-signed yet: choose
+**More info → Run anyway**. Every release lists SHA-256 checksums, and the source is all here.
+
+<p align="center"><img alt="Begone's overview screen in the dark theme" src="site/assets/screens/overview.jpg" width="760"></p>
+
+## Why Begone
 
 Most cleaners do one slice of the job. WizTree shows what is big. Revo Uninstaller
 finds leftovers, but only for apps you uninstall through it. Storage Sense and
-BleachBit clear a fixed list Vof known caches. None of them can look at a folder in
+BleachBit clear a fixed list of known caches. None of them can look at a folder in
 `AppData` and say *"this belongs to a game you uninstalled last year"*.
 
 Begone puts the pieces together:
@@ -33,10 +68,11 @@ item for good with `begone discard <id>`.
 
 ## Status
 
-**v0.2: a working, read-only scanner with an undo-able holding area.** v0.2 reads
-Prefetch file contents (Windows 10/11 compressed format), Windows activity records,
-Microsoft Store packages and Epic, GOG and Ubisoft libraries.
-It is early. Treat its findings as suggestions and read the reasons.
+**Desktop app 0.4.5** (scanner 0.2): drive overview, clean-up with a holding area, memory,
+startup apps, mic and camera use, pen drives, and the Fetch search bar with drag-out to
+any app. The scanner reads Prefetch file contents (Windows 10/11 compressed format),
+Windows activity records, Microsoft Store packages and Epic, GOG and Ubisoft libraries.
+It is still early. Treat its findings as suggestions and read the reasons.
 
 ## Using it
 
@@ -133,6 +169,15 @@ docs/                architecture notes
 site/                the landing page (static, deployed on Vercel), see site/README.md
 ```
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md)
+and the [code of conduct](CODE_OF_CONDUCT.md). Report security problems privately, as
+[SECURITY.md](SECURITY.md) explains.
+
+If Begone helps you, a star on GitHub helps other people find it.
+
 ## License
 
-Not chosen yet. The repository is private; pick a license before making it public.
+[MIT](LICENSE). The bundled Poppins font is under the SIL Open Font License
+(`app/ui/fonts/Poppins-OFL.txt`, `site/assets/fonts/Poppins-OFL.txt`).

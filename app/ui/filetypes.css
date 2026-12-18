@@ -5,6 +5,8 @@
 .t-folder { background: linear-gradient(160deg, #f8c75a, #e79a1f); }
 .t-picture { background: linear-gradient(160deg, #ff8fa8, #e5507a); }
 .t-media { background: linear-gradient(160deg, #c08bff, #8a4be0); }
+.t-video { background: linear-gradient(160deg, #c08bff, #8a4be0); }
+.t-audio { background: linear-gradient(160deg, #ff8ad8, #d0479e); }
 .t-code { background: linear-gradient(160deg, #5fd3b5, #1f9c82); }
 .t-program { background: linear-gradient(160deg, #9aa5b8, #5d6980); }
 .t-archive { background: linear-gradient(160deg, #d6a77a, #a86f3d); }

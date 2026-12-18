@@ -725,6 +725,46 @@ pub fn profile_parts(id: &str) -> Option<(&str, &str)> {
 
 /// Open a Start menu app by its app ID (works for Store apps too), a
 /// shortcut file by its `lnk:` id, or a browser profile by its `profile:` id.
+/// Drag a file, folder or app out to another window, as File Explorer does:
+/// Windows runs the drag until the button is let go. Only copy and link are
+/// offered, never move, so dropping can't take the file out of its folder.
+/// Returns whether it was dropped somewhere. Call on the window's thread
+/// while the mouse button is still down.
+pub fn drag_out(window: isize, target: &str) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Com::IDataObject;
+        use windows::Win32::System::Ole::{IDropSource, DROPEFFECT_COPY, DROPEFFECT_LINK};
+        use windows::Win32::UI::Shell::{
+            BHID_DataObject, IShellItem, SHCreateItemFromParsingName, SHDoDragDrop,
+        };
+        // SAFETY: the shell item and its data object live for the whole drag;
+        // the window handle is the bar's own.
+        unsafe {
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(target), None)
+                .map_err(|_| format!("{target} isn't there any more."))?;
+            let data: IDataObject = item
+                .BindToHandler(None, &BHID_DataObject)
+                .map_err(|e| format!("Windows couldn't drag that ({e})."))?;
+            let effect = SHDoDragDrop(
+                Some(HWND(window as *mut _)),
+                &data,
+                None::<&IDropSource>,
+                DROPEFFECT_COPY | DROPEFFECT_LINK,
+            )
+            .map_err(|e| format!("The drag stopped ({e})."))?;
+            Ok(effect.0 != 0)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, target);
+        Err("Dragging out works on Windows.".into())
+    }
+}
+
 pub fn open_app(id: &str) -> Result<(), String> {
     if let Some(path) = id.strip_prefix(SHORTCUT_ID) {
         return open_path(Path::new(path));

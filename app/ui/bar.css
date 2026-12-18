@@ -374,3 +374,8 @@ body.snap .shell, body.snap .shell *, body.snap .glass::after { transition: none
   .shell, body.in .shell { transform: none; transition: opacity 100ms linear; }
   .body.fresh .list > *, .body.fresh .chips { animation: none; }
 }
+
+/* Results can be dragged out to other apps; no text selection or image
+   drag from the page itself gets in the way. */
+.item { user-select: none; }
+.item img { -webkit-user-drag: none; }

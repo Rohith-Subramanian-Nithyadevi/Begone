@@ -6,6 +6,8 @@ resolver = "2"
 version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/Rohith-Subramanian-Nithyadevi/Begone"
 description = "Context-aware Windows storage cleaner: finds leftovers, caches and unused apps, explains why, and never deletes without an undo."
 
 [workspace.dependencies]

@@ -232,7 +232,7 @@ window.BEGONE_DEMO_TOOLS = (() => {
     ["Begone", `${home}\\Projects`, "folder", null, 0],
     ["main.rs", `${home}\\Projects\\Begone\\crates\\begone-cli\\src`, "code", 9100, 0],
     ["IMG_2041.jpg", `${home}\\Pictures\\Goa`, "picture", 4200000, 120],
-    ["Interstellar (2014).mkv", "D:\\Movies", "media", 4.1 * GB, 300],
+    ["Interstellar (2014).mkv", "D:\\Movies", "video", 4.1 * GB, 300],
     ["setup.exe", `${home}\\Downloads`, "program", 88 * MB, 60],
     ["NER paper draft.docx", `${home}\\Documents\\NER`, "document", 380000, 2],
   ].map(([name, folder, kind, size, d]) => ({ name, folder, path: `${folder}\\${name}`, dir: kind === "folder", kind, size, modified: now - d * day }));
@@ -243,7 +243,7 @@ window.BEGONE_DEMO_TOOLS = (() => {
     { name: "Spotify", id: "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify" },
     { name: "Steam", id: "Valve.Steam" },
   ];
-  const KIND = { folders: "folder", documents: "document", pictures: "picture", media: "media", programs: "program", code: "code" };
+  const KIND = { folders: "folder", documents: "document", pictures: "picture", media: "media", videos: "video", audio: "audio", programs: "program", code: "code" };
   let status = { state: "building", method: "fileTable", files: 0, drives: ["C:", "D:"], apps: 0, buildMs: 0, live: false, builtAt: 0, error: null };
 
   const demoEfficient = new Set();

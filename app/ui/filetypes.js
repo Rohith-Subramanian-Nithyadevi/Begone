@@ -9,6 +9,8 @@
     folder: '<path d="M3 6.5c0-.8.6-1.5 1.4-1.5h3.3l1.5 1.6h6.4c.8 0 1.4.6 1.4 1.4v6.6c0 .8-.6 1.4-1.4 1.4H4.4c-.8 0-1.4-.6-1.4-1.4z"/>',
     picture: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M5.5 13.5l3.5-4 2.5 3 1.5-1.5 2 2.5"/>',
     media: '<path d="M8 6.5v7l6-3.5z"/>',
+    video: '<rect x="3" y="5" width="10" height="10" rx="2"/><path d="M13 9l4-2.5v7L13 11"/>',
+    audio: '<path d="M8 14.5V5.5l8-1.5v9"/><circle cx="6" cy="14.5" r="2"/><circle cx="14" cy="13" r="2"/>',
     code: '<path d="M8 6l-4 4 4 4M12 6l4 4-4 4"/>',
     program: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/><path d="M3.5 8h13"/>',
     archive: '<rect x="4" y="4" width="12" height="12" rx="2"/><path d="M10 4v6M9 6h2M9 8h2"/>',

@@ -41,7 +41,8 @@
     { key: "documents", label: "Documents", hit: "document", query: "documents", limit: 5 },
     { key: "folders", label: "Folders", hit: "folder", query: "folders", limit: 4 },
     { key: "pictures", label: "Pictures", hit: "picture", query: "pictures", limit: 3 },
-    { key: "media", label: "Music and video", hit: "media", query: "media", limit: 3 },
+    { key: "videos", label: "Videos", hit: "video", query: "videos", limit: 3 },
+    { key: "audio", label: "Music and audio", hit: "audio", query: "audio", limit: 3 },
     { key: "code", label: "Code", hit: "code", query: "code", limit: 3 },
     { key: "programs", label: "Programs", hit: "program", query: "programs", limit: 3 },
     { key: "archives", label: "Archives", hit: "archive", limit: 3 },
@@ -304,7 +305,8 @@
         nodes.push(el("div", {
           class: "item", role: "option", id: `row-${n}`, "aria-selected": String(n === st.sel),
           onmousemove: () => { if (st.sel !== n) { st.sel = n; mark(); } },
-          onclick: (e) => openRow(row, e.ctrlKey),
+          onpointerdown: (e) => watchDrag(e, row),
+          onclick: (e) => { if (!st.dragged) openRow(row, e.ctrlKey); },
         },
         tile(row),
         el("span", { class: "txt" },
@@ -327,7 +329,7 @@
       foot.textContent = "Still reading your drives, so more may turn up.";
     } else {
       foot.replaceChildren(
-        "Enter opens. Ctrl+Enter shows it in its folder. Tab moves between kinds. ",
+        "Enter opens. Ctrl+Enter shows it in its folder. Drag one into any app to share it. ",
         st.total > st.rows.length ? el("button", { type: "button", onclick: () => call("bar_open_main", { view: "fetch" }) }, `See all ${st.total.toLocaleString()} in Begone`) : null);
     }
   }
@@ -336,6 +338,29 @@
     for (const r of list.querySelectorAll(".item")) r.setAttribute("aria-selected", String(r.id === `row-${st.sel}`));
     const r = $(`row-${st.sel}`);
     if (r) r.scrollIntoView({ block: "nearest" });
+  }
+
+  // Press on a result and move: Windows takes over and the file (or app)
+  // can be dropped into a chat, an upload box, an email or a folder. Begone
+  // offers it as a copy, so the original stays where it is.
+  function watchDrag(e, row) {
+    if (e.button !== 0 || (!row.path && !row.app)) return;
+    const x = e.clientX, y = e.clientY;
+    const stop = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", stop);
+    };
+    const move = (m) => {
+      if (Math.hypot(m.clientX - x, m.clientY - y) < 6) return;
+      stop();
+      st.dragged = true;
+      call("bar_drag", row.app ? { appId: row.id } : { path: row.path })
+        .then((dropped) => { if (dropped) clearQuery(); })
+        .catch((err) => { foot.textContent = err.message; })
+        .finally(() => setTimeout(() => { st.dragged = false; }, 50));
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", stop);
   }
 
   async function openRow(row, inFolder) {

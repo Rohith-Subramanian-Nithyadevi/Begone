@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 140" width="560" height="140">
+  <g transform="translate(10 10) scale(3.75)">
+    <rect width="32" height="32" rx="8" fill="#000"/>
+    <rect width="31" height="31" x=".5" y=".5" rx="7.5" fill="none" stroke="#ffffff" stroke-opacity=".18"/>
+    <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+    <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
+  </g>
+  <text x="160" y="103" fill="#111111" font-family="Poppins, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="92" font-weight="700" letter-spacing="-2">Begone</text>
+</svg>

@@ -360,24 +360,83 @@ pub fn download(version: &str, step: &dyn Fn(&str)) -> Result<PathBuf, String> {
 }
 
 /// The helper that swaps the files once Begone has closed, then opens it again.
+///
+/// Windows won't overwrite a program that's still closing, but it will rename
+/// one. So each file is first renamed to `*.old` (cleared on Begone's next
+/// start), then the new one is copied in; if that copy fails, the old file is
+/// put back. Begone is opened again either way, so it never just disappears.
+/// What happened goes to `update.log` beside the downloaded files.
 pub fn apply_script(pid: u32, from: &Path, to: &Path, relaunch: bool) -> String {
+    let log = ps_quote(
+        &from
+            .parent()
+            .unwrap_or(from)
+            .join("update.log")
+            .display()
+            .to_string(),
+    );
     let from = ps_quote(&from.display().to_string());
     let to = ps_quote(&to.display().to_string());
     let start = if relaunch {
-        format!("Start-Process -FilePath (Join-Path '{to}' 'begone-app.exe')\n")
+        format!(
+            "Note 'opening Begone'\nStart-Process -FilePath (Join-Path '{to}' 'begone-app.exe')\n"
+        )
     } else {
         String::new()
     };
     format!(
-        "$ErrorActionPreference = 'Stop'
+        "$ErrorActionPreference = 'Continue'
+function Note($t) {{ Add-Content -LiteralPath '{log}' -Value ((Get-Date -Format 'HH:mm:ss') + ' ' + $t) }}
+Note 'waiting for Begone ({pid}) to close'
 try {{ Wait-Process -Id {pid} -Timeout 60 -ErrorAction Stop }} catch {{}}
-$ok = $false
-for ($i = 0; $i -lt 20 -and -not $ok; $i++) {{
-  try {{ Copy-Item -Path (Join-Path '{from}' '*') -Destination '{to}' -Recurse -Force; $ok = $true }} catch {{ Start-Sleep -Milliseconds 500 }}
+for ($i = 0; $i -lt 60; $i++) {{
+  $busy = @(Get-Process -Name begone-app, begone -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -and $_.Path.StartsWith('{to}', [StringComparison]::OrdinalIgnoreCase) }})
+  if ($busy.Count -eq 0) {{ break }}
+  Start-Sleep -Milliseconds 500
 }}
-if (-not $ok) {{ exit 1 }}
+Note ('still running from the folder: ' + $busy.Count)
+$ok = $true
+foreach ($f in Get-ChildItem -LiteralPath '{from}' -File) {{
+  $dest = Join-Path '{to}' $f.Name
+  $done = $false
+  for ($i = 0; $i -lt 40 -and -not $done; $i++) {{
+    $old = $dest + '.' + [Guid]::NewGuid().ToString('N').Substring(0, 8) + '.old'
+    $moved = $false
+    try {{
+      if (Test-Path -LiteralPath $dest) {{ Move-Item -LiteralPath $dest -Destination $old -Force -ErrorAction Stop; $moved = $true }}
+      Copy-Item -LiteralPath $f.FullName -Destination $dest -Force -ErrorAction Stop
+      $done = $true
+    }} catch {{
+      Note ('retry ' + $f.Name + ': ' + $_.Exception.Message)
+      if ($moved -and -not (Test-Path -LiteralPath $dest)) {{ Move-Item -LiteralPath $old -Destination $dest -ErrorAction SilentlyContinue }}
+      Start-Sleep -Milliseconds 500
+    }}
+  }}
+  if ($done) {{ Note ('replaced ' + $f.Name) }} else {{ $ok = $false; Note ('could not replace ' + $f.Name + '; kept the old one') }}
+}}
+Note ('finished, all replaced: ' + $ok)
 {start}"
     )
+}
+
+/// Remove `*.old` files an update left beside the app (renamed while it was
+/// still closing). Ones still in use stay until next time.
+pub fn clear_old_files() {
+    let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(Path::to_path_buf))
+    else {
+        return;
+    };
+    let Ok(read) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in read.flatten() {
+        let name = entry.file_name().to_string_lossy().to_lowercase();
+        if name.starts_with("begone") && name.ends_with(".old") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Check Begone's own folder can be written before downloading anything.
@@ -510,6 +569,9 @@ mod tests {
         crate::system::powershell(&script).unwrap();
         assert_eq!(std::fs::read(to.join("begone-app.exe")).unwrap(), b"new");
         assert_eq!(std::fs::read(to.join("keep.txt")).unwrap(), b"keep");
+        // The log says what happened.
+        let log = std::fs::read_to_string(base.join("update.log")).unwrap();
+        assert!(log.contains("replaced begone-app.exe"), "{log}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
