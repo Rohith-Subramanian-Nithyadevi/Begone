@@ -4,11 +4,12 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
   xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
   xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap uap10 desktop desktop6 rescap">
+  IgnorableNamespaces="uap uap3 uap10 desktop desktop6 rescap">
 
   <Identity Name="ROHITHSUBRAMANIANNITHYADE.Begone"
             Publisher="CN=513590C2-CEEB-4C96-B261-63BC52F374D2"
@@ -44,23 +45,15 @@
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" ShortName="Begone" />
       </uap:VisualElements>
-    </Application>
-
-    <!-- Started at sign-in (once turned on in Settings > Apps > Startup): runs
-         in the background so Ctrl + Space works, with no window. -->
-    <Application Id="BegoneBackground" Executable="begone-app.exe" EntryPoint="Windows.FullTrustApplication"
-                 uap10:Parameters="--background">
-      <uap:VisualElements
-        DisplayName="Begone"
-        Description="Begone in the background, for the Ctrl + Space search bar."
-        BackgroundColor="transparent"
-        Square150x150Logo="Assets\Square150x150Logo.png"
-        Square44x44Logo="Assets\Square44x44Logo.png"
-        AppListEntry="none" />
       <Extensions>
-        <desktop:Extension Category="windows.startupTask">
-          <desktop:StartupTask TaskId="BegoneAtSignIn" Enabled="true" DisplayName="Begone" />
-        </desktop:Extension>
+        <!-- A command name for this package: "Start Begone when I sign in" puts
+             begone-app.exe (with the background switch) in the user's Run list,
+             and Windows starts it with the package's identity. -->
+        <uap3:Extension Category="windows.appExecutionAlias" EntryPoint="Windows.FullTrustApplication" Executable="begone-app.exe">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="begone-app.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
       </Extensions>
     </Application>
   </Applications>

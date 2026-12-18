@@ -56,14 +56,19 @@
       entry.undone = true;
       saveChanges();
       toast(`Undone: ${entry.text}`);
-      afterUndo[entry.undo.call] && afterUndo[entry.undo.call]();
+      afterUndo[entry.undo.call] && afterUndo[entry.undo.call](entry.undo.args);
     } catch (e) {
       toast(e.message);
     }
     B.render();
   }
   const afterUndo = {
-    startup_set: () => loadStartup(true),
+    startup_set: (args) => {
+      // Show the switch where it now is at once, then read the list again quietly.
+      const item = startupState.items && startupState.items.find((i) => i.id === args.id);
+      if (item) { item.enabled = args.enabled; B.render(); }
+      loadStartup(true);
+    },
     privacy_set: () => loadPrivacy(),
     start_program: () => tickMemory(),
     memory_efficiency: () => tickMemory(),
@@ -430,8 +435,18 @@
     await change({
       title: `${verb} ${item.name}${enabled ? " at sign-in" : " starting at sign-in"}?`, body, ok: enabled ? "Turn on" : "Stop it starting",
       run: async () => {
-        const updated = await call("startup_set", { id: item.id, enabled });
-        Object.assign(item, updated);
+        // Move the switch now; Windows takes a moment, and some entries (tasks,
+        // services) take a few seconds. It goes back if Windows refuses.
+        const before = item.enabled;
+        item.enabled = enabled;
+        B.render();
+        try {
+          Object.assign(item, await call("startup_set", { id: item.id, enabled }));
+        } catch (e) {
+          item.enabled = before;
+          B.render();
+          throw e;
+        }
       },
       record: `${enabled ? "Turned on" : "Stopped"} ${item.name} at sign-in`,
       undo: { label: "Undo", call: "startup_set", args: { id: item.id, enabled: !enabled } },

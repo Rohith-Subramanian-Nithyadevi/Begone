@@ -97,10 +97,8 @@
         ? "Works from any app while Begone is running. Apps that use Ctrl + Space themselves, like code editors, won’t see it while Begone runs; pick another shortcut if you need it there."
         : "Works from any app while Begone is running."), scControl),
       row("Start Begone when I sign in",
-        info.packaged
-          ? "Windows starts Begone in the background when you sign in. Turn that off or on in Windows Settings, under Apps, then Startup."
-          : "So the key and the shortcut work from the moment you sign in. Begone waits in the tray by the clock.",
-        sw(info.startWithWindows, "Start Begone when I sign in", (on) => save({ startWithWindows: on }), info.packaged)),
+        "So the key and the shortcut work from the moment you sign in. Begone waits in the tray by the clock.",
+        sw(info.startWithWindows, "Start Begone when I sign in", (on) => save({ startWithWindows: on }))),
       row("Keep the bar on my desktop",
         "It stays on your wallpaper, under your windows. Drag it wherever you like.",
         sw(info.onDesktop, "Keep the bar on my desktop", (on) => save({ onDesktop: on, onTop: on ? info.onTop : false }))),

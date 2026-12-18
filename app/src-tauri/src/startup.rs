@@ -408,11 +408,22 @@ fn folder_items() -> Vec<Item> {
 
 /// Turn one entry on or off. The entry must be in the current list, so the
 /// window can only change real entries. Returns the updated entry.
+/// One entry by id. Sign-in entries and Startup-folder files are read straight
+/// from the registry and the folders (instant); only tasks and services need
+/// the slow PowerShell listing.
+fn find(state_dir: &Path, id: &str) -> Option<Item> {
+    #[cfg(windows)]
+    if id.starts_with("run|") || id.starts_with("folder|") {
+        return registry_items()
+            .into_iter()
+            .chain(folder_items())
+            .find(|i| i.id == id);
+    }
+    list(state_dir).into_iter().find(|i| i.id == id)
+}
+
 pub fn set(state_dir: &Path, id: &str, enabled: bool) -> Result<Item, String> {
-    let item = list(state_dir)
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or("That startup entry isn't there any more.")?;
+    let item = find(state_dir, id).ok_or("That startup entry isn't there any more.")?;
     if !item.can_change {
         return Err("A policy set this one, so only whoever set the policy can change it.".into());
     }
@@ -509,10 +520,12 @@ pub fn set(state_dir: &Path, id: &str, enabled: bool) -> Result<Item, String> {
         }
         let _ = KEY_SET_VALUE;
     }
-    list(state_dir)
-        .into_iter()
-        .find(|i| i.id == id)
-        .ok_or_else(|| "Changed, but the entry didn't show up again.".into())
+    // Tasks and services are known to have changed (the commands above
+    // report failure), so don't list everything again just to say so.
+    if id.starts_with("task|") || id.starts_with("service|") {
+        return Ok(Item { enabled, ..item });
+    }
+    find(state_dir, id).ok_or_else(|| "Changed, but the entry didn't show up again.".into())
 }
 
 #[cfg(test)]

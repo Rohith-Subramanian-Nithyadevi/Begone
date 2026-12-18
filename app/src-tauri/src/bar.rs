@@ -1186,7 +1186,7 @@ pub fn start_with_windows() -> bool {
     {
         use winreg::enums::HKEY_CURRENT_USER;
         use winreg::RegKey;
-        let Ok(exe) = std::env::current_exe() else {
+        let Ok(exe) = startup_exe() else {
             return false;
         };
         let run: Option<String> = RegKey::predef(HKEY_CURRENT_USER)
@@ -1212,21 +1212,32 @@ pub fn start_with_windows() -> bool {
     }
 }
 
+/// What the sign-in entry runs. A Store copy lives in a folder Windows keeps
+/// private, so it is started through its package's command name instead
+/// (`begone-app.exe` in the user's WindowsApps folder), which gives it its
+/// package identity.
+#[cfg(windows)]
+fn startup_exe() -> Result<std::path::PathBuf, String> {
+    if crate::system::packaged() {
+        let local =
+            std::env::var_os("LOCALAPPDATA").ok_or("Windows didn't say where your app data is.")?;
+        return Ok(std::path::PathBuf::from(local)
+            .join("Microsoft")
+            .join("WindowsApps")
+            .join("begone-app.exe"));
+    }
+    std::env::current_exe().map_err(|e| e.to_string())
+}
+
 pub fn set_start_with_windows(on: bool) -> Result<(), String> {
     #[cfg(windows)]
     {
         use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE};
         use winreg::RegKey;
-        if crate::system::packaged() {
-            return Err(
-                "This copy of Begone was installed as a package. Turn it on in Settings > Apps > Startup instead."
-                    .into(),
-            );
-        }
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let (run, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
         if on {
-            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let exe = startup_exe()?;
             run.set_value(RUN_VALUE, &format!("\"{}\" --background", exe.display()))
                 .map_err(|e| e.to_string())?;
             // Clear a "disabled" mark left by Task Manager, if any.
