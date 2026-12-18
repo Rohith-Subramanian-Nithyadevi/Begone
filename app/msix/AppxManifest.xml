@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Microsoft Store package. build.ps1 fills in the version. The Store
+     signs the package itself, with the identity reserved in Partner Center. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+  xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap10 desktop desktop6 rescap">
+
+  <Identity Name="ROHITHSUBRAMANIANNITHYADE.Begone"
+            Publisher="CN=513590C2-CEEB-4C96-B261-63BC52F374D2"
+            Version="{VERSION}"
+            ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Begone</DisplayName>
+    <PublisherDisplayName>ROHITH SUBRAMANIAN NITHYADEVI</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <!-- Begone cleans other apps' folders in AppData and reads their registry
+         entries, so its changes must land on the real disk and registry, not
+         in a private copy only Begone can see. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="Begone" Executable="begone-app.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Begone"
+        Description="See where your space goes, clean up safely with undo, and find any file with Ctrl + Space."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" Square71x71Logo="Assets\Square71x71Logo.png" ShortName="Begone" />
+      </uap:VisualElements>
+    </Application>
+
+    <!-- Started at sign-in (once turned on in Settings > Apps > Startup): runs
+         in the background so Ctrl + Space works, with no window. -->
+    <Application Id="BegoneBackground" Executable="begone-app.exe" EntryPoint="Windows.FullTrustApplication"
+                 uap10:Parameters="--background">
+      <uap:VisualElements
+        DisplayName="Begone"
+        Description="Begone in the background, for the Ctrl + Space search bar."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        AppListEntry="none" />
+      <Extensions>
+        <desktop:Extension Category="windows.startupTask">
+          <desktop:StartupTask TaskId="BegoneAtSignIn" Enabled="true" DisplayName="Begone" />
+        </desktop:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+    <rescap:Capability Name="allowElevation" />
+  </Capabilities>
+</Package>

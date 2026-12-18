@@ -1052,6 +1052,9 @@ fn privacy_set(switch: privacy::Switch) -> Result<Vec<privacy::Device>, String> 
 
 #[tauri::command]
 async fn update_check() -> Result<update::Info, String> {
+    if system::packaged() {
+        return Err("This copy came from the Microsoft Store, which keeps it up to date.".into());
+    }
     tauri::async_runtime::spawn_blocking(update::check)
         .await
         .map_err(|e| e.to_string())?

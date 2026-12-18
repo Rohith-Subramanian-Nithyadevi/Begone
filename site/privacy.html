@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Begone</title>
+  <meta name="description" content="Begone works on your PC and collects nothing. What it reads, what it sends, and what it keeps.">
+  <script>
+    try { const t = localStorage.getItem("begone-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  </script>
+  <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css?v=10">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap top-in">
+      <a class="brand" href="/" aria-label="Begone home">
+        <svg class="mark" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#000"/>
+          <path d="M8 21.5a9 9 0 0 1 14.5-7.1" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>
+          <circle cx="23.2" cy="21.5" r="2.3" fill="#fff"/>
+        </svg>
+        <span>Begone</span>
+      </a>
+    </div>
+  </header>
+
+  <main id="main" class="wrap doc">
+    <h1>Privacy policy</h1>
+    <p class="doc-date">Last updated 18 December 2026</p>
+
+    <p><strong>Begone collects nothing about you.</strong> It has no account, no analytics, no ads and no tracking. Everything it looks at stays on your PC.</p>
+
+    <h2>What Begone reads on your PC</h2>
+    <p>To work out what can be cleaned up and to find your files, Begone reads, on your PC only:</p>
+    <ul>
+      <li>the names, sizes and dates of files and folders on the drives you scan or search,</li>
+      <li>which apps are installed, and Windows' own records of when they were last used (such as Prefetch and launch history),</li>
+      <li>memory use, startup apps, and which apps recently used your microphone or camera, as Windows reports them.</li>
+    </ul>
+    <p>Begone doesn't open or read what's inside your documents, photos or other files.</p>
+
+    <h2>What Begone keeps</h2>
+    <p>Your settings, saved scans, the search index and the holding area (things you chose to remove, kept so you can put them back) are stored in <code>%LOCALAPPDATA%\Begone</code> on your PC. Uninstalling Begone and deleting that folder removes all of it.</p>
+
+    <h2>What Begone sends over the internet</h2>
+    <ul>
+      <li><strong>Update check:</strong> the version downloaded from the website asks GitHub whether there's a newer release, and downloads it only if you choose to update. GitHub sees your IP address, as with any web request. The Microsoft Store version doesn't do this; the Store updates it.</li>
+      <li><strong>Feedback and links:</strong> sending feedback, or opening the GitHub page, opens your web browser on GitHub. You see what's sent before you post it, and nothing is sent unless you do.</li>
+    </ul>
+    <p>Nothing else leaves your PC.</p>
+
+    <h2>This website</h2>
+    <p>begone.vercel.app is hosted by Vercel, which keeps standard server logs. The page asks GitHub for the download and star counts. Your theme choice and those counts are saved in your browser's local storage. There are no cookies, analytics or trackers.</p>
+
+    <h2>Children</h2>
+    <p>Begone collects no personal information from anyone, including children.</p>
+
+    <h2>Changes and contact</h2>
+    <p>If this policy changes, the new version is posted here with a new date. Questions? <a href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/issues/new/choose">Open an issue on GitHub</a>.</p>
+  </main>
+
+  <footer class="foot">
+    <div class="wrap foot-in">
+      <p>Begone is free and open source under the <a href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/blob/main/LICENSE">MIT License</a>.</p>
+      <p><a href="/">Back to Begone</a></p>
+    </div>
+  </footer>
+</body>
+</html>

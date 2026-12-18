@@ -114,7 +114,11 @@ jobs:
           # The same (signed) installer under a fixed name, so the website can
           # link to releases/latest/download/Begone-setup.exe with no API call.
           Copy-Item $setup Begone-setup.exe -Force
-          $lines = foreach ($f in $zip, $setup) { "$((Get-FileHash -Algorithm SHA256 $f).Hash.ToLower())  $f" }
+          # The Microsoft Store package: uploaded in Partner Center, where the
+          # Store signs it. It can't be installed directly from here.
+          $msix = "Begone-$v-store.msix"
+          ./app/msix/build.ps1 -Exe app/src-tauri/target/release/begone-app.exe -Version $v -Out $msix
+          $lines = foreach ($f in $zip, $setup, $msix) { "$((Get-FileHash -Algorithm SHA256 $f).Hash.ToLower())  $f" }
           $lines | Set-Content -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
@@ -124,4 +128,4 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.v.outputs.version }}"
-          gh release create "${{ github.ref_name }}" "Begone-$v-setup.exe" Begone-setup.exe "Begone-$v-windows-x64.zip" SHA256SUMS.txt --title "Begone $v" --generate-notes
+          gh release create "${{ github.ref_name }}" "Begone-$v-setup.exe" Begone-setup.exe "Begone-$v-windows-x64.zip" "Begone-$v-store.msix" SHA256SUMS.txt --title "Begone $v" --generate-notes

@@ -98,7 +98,7 @@
         : "Works from any app while Begone is running."), scControl),
       row("Start Begone when I sign in",
         info.packaged
-          ? "Turn this on in Windows Settings, under Apps, then Startup."
+          ? "Windows starts Begone in the background when you sign in. Turn that off or on in Windows Settings, under Apps, then Startup."
           : "So the key and the shortcut work from the moment you sign in. Begone waits in the tray by the clock.",
         sw(info.startWithWindows, "Start Begone when I sign in", (on) => save({ startWithWindows: on }), info.packaged)),
       row("Keep the bar on my desktop",
