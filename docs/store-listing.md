@@ -112,9 +112,8 @@ Paste this into the box Partner Center shows for restricted capabilities:
 
 > storage cleaner, disk cleanup, free up space, file search, leftovers, cache cleaner, spotlight
 
-**Screenshots:** use the images in `site/assets/screens/` (1028×749). The Store accepts them as
-they are; at least one is required, up to 10. Suggested order: overview, fetch, memory, startup,
-mic-camera, pen-drives, settings.
+**Screenshots:** upload the seven 1920×1080 images in `docs/store-screenshots/` (already numbered
+in the order to show them). At least one is required, up to ten.
 
 **Store logos:** optional; the package's own logos are used if you skip them.
 
