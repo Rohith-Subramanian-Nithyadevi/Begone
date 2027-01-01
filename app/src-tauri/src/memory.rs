@@ -27,6 +27,17 @@ pub struct Usage {
     pub last_run: Option<u64>,
 }
 
+/// One process of an app.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcMem {
+    pub pid: u32,
+    /// The program's file name.
+    pub name: String,
+    pub bytes: u64,
+    pub cpu: f32,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppMem {
@@ -35,6 +46,8 @@ pub struct AppMem {
     pub name: String,
     pub path: Option<String>,
     pub pids: Vec<u32>,
+    /// The same processes one by one, biggest first.
+    pub procs: Vec<ProcMem>,
     /// Private working set: RAM only this app is using.
     pub bytes: u64,
     /// CPU use since the last snapshot, as a percent of the whole machine.
@@ -562,6 +575,7 @@ pub fn snapshot() -> Snapshot {
                 name: pretty_name(&p.name),
                 path: p.path.clone(),
                 pids: Vec::new(),
+                procs: Vec::new(),
                 bytes: 0,
                 cpu: 0.0,
                 windows: 0,
@@ -575,6 +589,12 @@ pub fn snapshot() -> Snapshot {
                 efficient: false,
             });
             g.pids.push(p.pid);
+            g.procs.push(ProcMem {
+                pid: p.pid,
+                name: p.name.clone(),
+                bytes: p.bytes,
+                cpu,
+            });
             g.bytes += p.bytes;
             g.cpu += cpu;
             g.windows += wins.get(&p.pid).copied().unwrap_or(0);
@@ -601,6 +621,7 @@ pub fn snapshot() -> Snapshot {
         let mut apps: Vec<AppMem> = groups
             .into_values()
             .map(|mut g| {
+                g.procs.sort_by_key(|p| std::cmp::Reverse(p.bytes));
                 if g.group != "windows" && g.windows > 0 {
                     g.group = "app";
                 }

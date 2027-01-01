@@ -1,4 +1,8 @@
-//! App icons for Fetch's results: each app's own icon, as a small PNG data URL.
+//! Icons for Fetch's results and the storage tree: each app's own icon, and
+//! the icon Windows shows for each kind of file, as small PNG data URLs.
+//!
+//! An id is a Start menu app's id, `type:.pdf` (any file of that type),
+//! `type:folder`, or `path:C:\\...` for things with an icon of their own.
 //!
 //! Windows draws the icon (the same one the Start menu shows) for any Start
 //! menu app, Store apps included, through the app's `shell:AppsFolder` entry.
@@ -96,25 +100,149 @@ fn work(rx: mpsc::Receiver<Job>) {
     }
 }
 
+/// May the window ask for this file icon? A type, or a full path.
+pub fn file_id(id: &str) -> bool {
+    if let Some(t) = id.strip_prefix(TYPE) {
+        return t.len() <= 24 && !t.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+    }
+    id.strip_prefix(PATH)
+        .is_some_and(|p| p.len() <= 1024 && std::path::Path::new(p).is_absolute())
+}
+
+const TYPE: &str = "type:";
+const PATH: &str = "path:";
+
+/// Any picture Windows hands over, as RGBA at its own size.
+#[cfg(windows)]
+unsafe fn read_bitmap(hbm: windows::Win32::Graphics::Gdi::HBITMAP) -> Option<(Vec<u8>, u32, u32)> {
+    use windows::Win32::Graphics::Gdi::{
+        GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+        DIB_RGB_COLORS,
+    };
+    let mut bm = BITMAP::default();
+    let got = GetObjectW(
+        hbm.into(),
+        std::mem::size_of::<BITMAP>() as i32,
+        Some(&mut bm as *mut _ as *mut _),
+    );
+    let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
+    if got == 0 || w <= 0 || h <= 0 || w > 512 || h > 512 {
+        return None;
+    }
+    let mut info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut pixels = vec![0u8; (w * h * 4) as usize];
+    let dc = GetDC(None);
+    let lines = GetDIBits(
+        dc,
+        hbm,
+        0,
+        h as u32,
+        Some(pixels.as_mut_ptr().cast()),
+        &mut info,
+        DIB_RGB_COLORS,
+    );
+    ReleaseDC(None, dc);
+    (lines == h).then(|| (bgra_to_rgba(pixels), w as u32, h as u32))
+}
+
+/// The icon Windows shows for a kind of file, without needing such a file.
+#[cfg(windows)]
+fn draw_type(kind: &str) -> Option<Vec<u8>> {
+    use windows::core::HSTRING;
+    use windows::Win32::Graphics::Gdi::DeleteObject;
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
+    use windows::Win32::UI::Controls::{IImageList, ILD_TRANSPARENT};
+    use windows::Win32::UI::Shell::{
+        SHGetFileInfoW, SHGetImageList, SHFILEINFOW, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
+        SHIL_EXTRALARGE,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, ICONINFO};
+    let folder = kind == "folder";
+    let name = HSTRING::from(if folder {
+        "folder".to_string()
+    } else {
+        format!("file{kind}")
+    });
+    let attributes = if folder {
+        FILE_ATTRIBUTE_DIRECTORY
+    } else {
+        FILE_ATTRIBUTE_NORMAL
+    };
+    // SAFETY: sized structs and strings of ours; the icon and its two bitmaps
+    // are released once each.
+    unsafe {
+        let mut info = SHFILEINFOW::default();
+        let ok = SHGetFileInfoW(
+            &name,
+            attributes,
+            Some(&mut info),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_SYSICONINDEX | SHGFI_USEFILEATTRIBUTES,
+        );
+        if ok == 0 {
+            return None;
+        }
+        let list: IImageList = SHGetImageList(SHIL_EXTRALARGE as i32).ok()?;
+        let icon = list.GetIcon(info.iIcon, ILD_TRANSPARENT.0).ok()?;
+        let mut parts = ICONINFO::default();
+        let mut out = None;
+        if GetIconInfo(icon, &mut parts).is_ok() {
+            if let Some((mut px, w, h)) = read_bitmap(parts.hbmColor) {
+                // An icon from before icons had transparency: its mask says
+                // which parts to leave out.
+                if px.chunks_exact(4).all(|p| p[3] == 0) {
+                    if let Some((mask, mw, mh)) = read_bitmap(parts.hbmMask) {
+                        if (mw, mh) == (w, h) {
+                            for (p, m) in px.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
+                                p[3] = if m[0] == 0 { 255 } else { 0 };
+                            }
+                        }
+                    }
+                }
+                out = Some(fit(&straight(px), w, h, SIDE));
+            }
+            let _ = DeleteObject(parts.hbmColor.into());
+            let _ = DeleteObject(parts.hbmMask.into());
+        }
+        let _ = DestroyIcon(icon);
+        out.filter(|o| o.chunks_exact(4).any(|p| p[3] > 0))
+    }
+}
+
 /// The app's icon as straight (not premultiplied) RGBA, SIDE x SIDE.
 #[cfg(windows)]
 fn draw(id: &str) -> Option<Vec<u8>> {
     use windows::core::HSTRING;
     use windows::Win32::Foundation::SIZE;
-    use windows::Win32::Graphics::Gdi::{
-        DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
-        BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
-    };
+    use windows::Win32::Graphics::Gdi::DeleteObject;
     use windows::Win32::UI::Shell::{
         IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_ICONONLY,
     };
-    if id.is_empty() || id.len() > 1024 {
+    if id.is_empty() || id.len() > 1100 {
         return None;
     }
+    if let Some(kind) = id.strip_prefix(TYPE) {
+        return draw_type(kind);
+    }
     let side = SIDE as i32;
+    // SAFETY: a string and a size of ours; the bitmap is released once.
     unsafe {
         let path = HSTRING::from(
-            if let Some(file) = id.strip_prefix(crate::system::SHORTCUT_ID) {
+            if let Some(file) = id
+                .strip_prefix(PATH)
+                .or_else(|| id.strip_prefix(crate::system::SHORTCUT_ID))
+            {
                 file.to_string()
             } else if let Some((exe, _)) = crate::system::profile_parts(id) {
                 exe.to_string()
@@ -126,49 +254,10 @@ fn draw(id: &str) -> Option<Vec<u8>> {
         let hbm = item
             .GetImage(SIZE { cx: side, cy: side }, SIIGBF_ICONONLY)
             .ok()?;
-        let mut bm = BITMAP::default();
-        let got = GetObjectW(
-            hbm.into(),
-            std::mem::size_of::<BITMAP>() as i32,
-            Some(&mut bm as *mut _ as *mut _),
-        );
-        let (w, h) = (bm.bmWidth, bm.bmHeight.abs());
-        let mut pixels = Vec::new();
-        if got != 0 && w > 0 && h > 0 && w <= 512 && h <= 512 {
-            let mut info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: w,
-                    biHeight: -h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB.0,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            pixels = vec![0u8; (w * h * 4) as usize];
-            let dc = GetDC(None);
-            let lines = GetDIBits(
-                dc,
-                hbm,
-                0,
-                h as u32,
-                Some(pixels.as_mut_ptr().cast()),
-                &mut info,
-                DIB_RGB_COLORS,
-            );
-            ReleaseDC(None, dc);
-            if lines != h {
-                pixels.clear();
-            }
-        }
+        let picture = read_bitmap(hbm);
         let _ = DeleteObject(hbm.into());
-        if pixels.is_empty() {
-            return None;
-        }
-        let rgba = straight(bgra_to_rgba(pixels));
-        let out = fit(&rgba, w as u32, h as u32, SIDE);
+        let (pixels, w, h) = picture?;
+        let out = fit(&straight(pixels), w, h, SIDE);
         // A fully clear picture is no icon.
         out.chunks_exact(4).any(|p| p[3] > 0).then_some(out)
     }
@@ -356,6 +445,32 @@ mod tests {
         assert_eq!(crc32(b"IEND"), 0xae42_6082);
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
         assert_eq!(adler32(b"Wikipedia"), 0x11e6_0398);
+    }
+
+    #[test]
+    fn only_types_and_full_paths_can_be_asked_for() {
+        assert!(file_id("type:.pdf") && file_id("type:folder") && file_id("type:"));
+        assert!(!file_id("type:..\\x") && !file_id("Contoso.App!App"));
+        assert!(!file_id("path:x.exe"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_draws_file_type_icons() {
+        let got = get(vec![
+            "type:folder".into(),
+            "type:.txt".into(),
+            "type:.begone-none".into(),
+            format!(
+                "path:{}",
+                std::env::var("WINDIR").unwrap() + r"\explorer.exe"
+            ),
+        ]);
+        assert_eq!(got.len(), 4);
+        for (id, url) in &got {
+            assert!(url.is_some(), "no icon for {id}");
+        }
+        assert_ne!(got["type:folder"], got["type:.txt"]);
     }
 
     #[test]

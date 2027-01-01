@@ -11,6 +11,7 @@
     onDesktop: false, onTop: false, shortcut: "Ctrl+Space", copilotKey: false, welcomed: false,
     startWithWindows: false, packaged: false, copilotSetting: "Search", copilotApp: null,
     shortcutActive: true, shortcutError: null, autoscan: false,
+    web: { searchOn: false, search: "google", searchUrl: "", aiOn: false, ai: "chatgpt", aiUrl: "" },
   };
   B.addDemoCalls({
     bar_info: async () => structuredClone(demoInfo),
@@ -44,7 +45,7 @@
   }
 
   function row(title, note, control) {
-    return h("li", { class: "bar-row" }, h("span", { class: "label" }, h("b", {}, title), note ? h("span", { class: "note" }, note) : null), control);
+    return h("li", { class: "set" }, h("span", { class: "label" }, h("b", {}, title), note ? h("span", { class: "note" }, note) : null), control);
   }
 
   // ---------- shortcut recorder
@@ -85,7 +86,7 @@
     if (!info) return;
     const sc = info.shortcut;
     const scControl = h("span", { class: "sc" },
-      sc ? h("span", { class: "kbds" }, ...sc.split("+").map((k) => h("kbd", {}, k === "Super" ? "Win" : k))) : h("span", { class: "fine" }, "Off"),
+      sc ? h("span", { class: "kbds" }, ...sc.split("+").map((k) => h("kbd", {}, k === "Super" ? "Win" : k))) : h("span", { class: "muted" }, "Off"),
       h("button", { class: "btn btn-sm", type: "button", onclick: (e) => recordShortcut(e.currentTarget) }, sc ? "Change" : "Set"),
       sc !== DEFAULT_SHORTCUT ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => save({ shortcut: DEFAULT_SHORTCUT }, "The bar opens with Ctrl + Space again.") }, "Use Ctrl + Space") : null,
       sc ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => save({ shortcut: null }, "The shortcut is off.") }, "Turn off") : null);
@@ -107,7 +108,39 @@
       rows.push(row("Keep it above other windows", "Always in view, even with apps open.", sw(info.onTop, "Keep it above other windows", (on) => save({ onTop: on }))));
     }
     $("bar-settings").replaceChildren(...rows);
+    renderWeb();
     renderGuide();
+  }
+
+  // ---------- web and AI
+
+  const W = window.BegoneWeb;
+  const saveWeb = (change, done) => save({ web: { ...info.web, ...change } }, done);
+
+  function webRows(title, note, on, pick, url, list) {
+    const w = info.web;
+    const custom = w[pick] === "custom";
+    const ready = !custom || /^https?:\/\/\S+%s/.test(w[url]);
+    const choose = h("select", { "aria-label": title, onchange: (e) => saveWeb({ [pick]: e.target.value, ...(e.target.value === "custom" && !/%s/.test(w[url]) ? { [on]: false } : {}) }) },
+      ...list.map(([id, name]) => h("option", { value: id, selected: w[pick] === id }, name)),
+      h("option", { value: "custom", selected: custom }, "My own address"));
+    const rows = [row(title, note, h("span", { class: "pick" }, choose, sw(w[on], title, (v) => saveWeb({ [on]: v }), !ready)))];
+    if (custom) {
+      const input = h("input", { type: "url", value: w[url], placeholder: "https://example.com/search?q=%s", spellcheck: "false", "aria-label": `${title}: address` });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+      input.addEventListener("change", () => saveWeb({ [url]: input.value.trim(), [on]: /^https?:\/\/\S+%s/.test(input.value.trim()) }));
+      rows.push(h("li", { class: "set-wide" }, input, h("span", { class: "note small" }, "Write %s where your text goes. Use https, or http://localhost for something running on this PC.")));
+    }
+    return rows;
+  }
+
+  function renderWeb() {
+    if (!info.web) return;
+    $("web-settings").replaceChildren(
+      ...webRows("Search the web", "Adds a web search row under your results.", "searchOn", "search", "searchUrl", W.ENGINES),
+      ...webRows("Ask an AI", info.web.ai === "gemini"
+        ? "Gemini can’t be given text by link, so Begone copies it for you to paste there."
+        : "Adds a row that opens the AI site you choose with your text in it.", "aiOn", "ai", "aiUrl", W.AIS));
   }
 
   // Windows' own setting for the key, and what it can and can't do yet.
@@ -117,7 +150,7 @@
       h("li", {}, "Choose ", h("b", {}, "Customize Copilot key on keyboard"), "."),
       h("li", {}, "Pick ", h("b", {}, "Custom"), ", then ", h("b", {}, "Fetch"), " from the list."));
     const now = info.copilotSetting === "App" && info.copilotApp && /begone|fetch/i.test(info.copilotApp)
-      ? h("p", { class: "ok-line" }, "Windows already opens Fetch with the Copilot key.")
+      ? h("p", {}, "Windows already opens Fetch with the Copilot key.")
       : null;
     const body = info.packaged
       ? [h("p", {}, "You can also set this in Windows itself, so the key opens Fetch even before Begone is running:"), steps, now]
@@ -173,6 +206,8 @@
   // shortcut and by the Copilot key as a keyboard would press them.
   B.addSnaps(async (snap) => {
     await load();
+    // On a real PC the tour only looks: no Copilot key, no shortcut presses.
+    if (B.state.info.autoscan === "look") return;
     welcome();
     await snap("welcome");
     $("welcome").close("later");

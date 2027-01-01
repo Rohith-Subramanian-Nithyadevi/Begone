@@ -31,6 +31,7 @@ mod startup;
 mod system;
 mod update;
 mod usb;
+mod web;
 mod wincleanup;
 
 use begone_core::quarantine::{Entry, Quarantine};
@@ -68,7 +69,8 @@ struct AppInfo {
     elevated: bool,
     /// `BEGONE_AUTOSCAN=1` scans as soon as the window opens and visits every
     /// screen; `BEGONE_SCAN_TARGET` picks the drive or folder. CI uses these to
-    /// take screenshots of a real scan.
+    /// take screenshots of a real scan. `look` is the same tour for a real PC:
+    /// it changes nothing and presses no keys.
     autoscan: Option<String>,
     autoscan_target: Option<String>,
     /// This app's own version, compared with GitHub's newest release.
@@ -227,7 +229,9 @@ fn app_info() -> AppInfo {
         cli_version: version,
         is_windows: cfg!(windows),
         elevated: system::elevated(),
-        autoscan: std::env::var("BEGONE_AUTOSCAN").ok().filter(|v| v == "1"),
+        autoscan: std::env::var("BEGONE_AUTOSCAN")
+            .ok()
+            .filter(|v| v == "1" || v == "look"),
         autoscan_target: std::env::var("BEGONE_SCAN_TARGET").ok(),
         version: update::current(),
     }
@@ -879,6 +883,35 @@ async fn app_icons(ids: Vec<String>) -> std::collections::HashMap<String, Option
         log_line(&format!("app icons: {drawn} of {asked} drawn"));
     });
     got
+}
+
+/// Windows' own icons for files and folders, by type or by path.
+#[tauri::command]
+async fn file_icons(ids: Vec<String>) -> std::collections::HashMap<String, Option<String>> {
+    let ids: Vec<String> = ids.into_iter().filter(|id| icons::file_id(id)).collect();
+    tauri::async_runtime::spawn_blocking(move || icons::get(ids))
+        .await
+        .unwrap_or_default()
+}
+
+/// What is inside one folder, for looking into it from the search.
+#[tauri::command]
+async fn search_inside(folder: String, query: String) -> Result<search::Results, String> {
+    tauri::async_runtime::spawn_blocking(move || search::inside(&folder, &query, 200))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Open the chosen web search or AI site with the typed text, in the browser.
+#[tauri::command]
+fn open_web(text: String, ai: bool) -> Result<(), String> {
+    let url = web::address(&bar::prefs().web, ai, &text)?;
+    log_line(if ai {
+        "web: asked an AI site"
+    } else {
+        "web: searched"
+    });
+    system::open_url(&url)
 }
 
 #[tauri::command]
@@ -1599,6 +1632,9 @@ fn main() {
             search_status,
             search_query,
             app_icons,
+            file_icons,
+            search_inside,
+            open_web,
             open_path,
             open_app,
             usb_list,

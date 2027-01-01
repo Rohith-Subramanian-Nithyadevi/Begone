@@ -57,6 +57,16 @@ const NOISE_ANY: &[&str] = &[
     ".cargo",
     ".rustup",
     "site-packages",
+    "dist-packages",
+    "extensions",
+    "vendor",
+    ".vscode",
+    ".npm",
+    ".nuget",
+    ".m2",
+    "go-build",
+    "pkgs",
+    "packagecache",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -440,6 +450,29 @@ impl Volume {
         None
     }
 
+    /// A folder you use: one you opened files from, or one that sits directly
+    /// in your own user folder (Downloads, Documents, Pictures).
+    fn in_use(&self, i: u32, low: &str, used: &HashMap<String, Vec<String>>) -> bool {
+        let e = &self.entries[i as usize];
+        if e.flags & (NOISE | HIDDEN) == 0 && !low.starts_with('.') {
+            let user = &self.entries[e.parent as usize];
+            let users = &self.entries[user.parent as usize];
+            if e.parent != 0
+                && user.parent != 0
+                && users.parent == 0
+                && self.low(users) == "users"
+                && !matches!(self.low(user), "public" | "default" | "all users")
+            {
+                return true;
+            }
+        }
+        used.get(low).is_some_and(|folders| {
+            self.path(i)
+                .map(|p| p.to_lowercase())
+                .is_some_and(|p| folders.contains(&p))
+        })
+    }
+
     fn inherits_noise(&self, parent: u32, low: &str) -> bool {
         let p = &self.entries[parent as usize];
         p.flags & NOISE != 0
@@ -581,6 +614,29 @@ fn recent_map(items: Vec<(String, u64)>) -> RecentMap {
         match list.iter_mut().find(|(p, _)| *p == low) {
             Some(seen) => seen.1 = seen.1.max(when),
             None => list.push((low, when)),
+        }
+    }
+    map
+}
+
+/// The folders those files are in, which you use too: lower-case name to the
+/// folders' lower-case paths. They rank above folders you never open.
+fn used_folders(items: &RecentMap) -> HashMap<String, Vec<String>> {
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    for (path, _) in items.values().flatten() {
+        let Some((folder, _)) = path.rsplit_once(['\\', '/']) else {
+            continue;
+        };
+        let Some(name) = folder
+            .rsplit(['\\', '/'])
+            .next()
+            .filter(|n| !n.is_empty() && !n.ends_with(':'))
+        else {
+            continue;
+        };
+        let list = map.entry(name.to_string()).or_default();
+        if !list.iter().any(|p| p == folder) {
+            list.push(folder.to_string());
         }
     }
     map
@@ -1563,6 +1619,7 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
     };
 
     let recent = recent();
+    let used = used_folders(&recent);
     let now = now_secs();
     let index = INDEX.read().unwrap();
     // (score, volume, entry). Recently opened entries score below 1 << 20
@@ -1595,12 +1652,16 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
                     {
                         return None;
                     }
-                    let mut score = u64::from(closeness(low, &whole, first)) << 40;
+                    let mut score = (1 + u64::from(closeness(low, &whole, first))) << 40;
                     if e.flags & NOISE != 0 {
                         score += 4 << 40;
                     }
                     if e.flags & HIDDEN != 0 {
                         score += 2 << 40;
+                    }
+                    if dir && v.in_use(i as u32, low, &used) {
+                        // Ahead of everything else that matches as well.
+                        score -= 1 << 40;
                     }
                     score += (e.low_len as u64) << 20;
                     if let Some(t) = opened(&recent, low, || v.path(i as u32)) {
@@ -1664,6 +1725,59 @@ pub fn search(query: &str, kind: Kind, limit: usize) -> Results {
         total,
         micros: started.elapsed().as_micros() as u64,
     }
+}
+
+/// What is directly inside `folder`, read from the drive as it is now:
+/// folders first, then files, each by name. With a query, only the names that
+/// match, best first. `total` counts them all, `limit` how many come back.
+pub fn inside(folder: &str, query: &str, limit: usize) -> Result<Results, String> {
+    let started = Instant::now();
+    let dir = Path::new(folder);
+    if !dir.is_absolute() {
+        return Err("That isn't a full folder path.".into());
+    }
+    let whole = query.trim().to_lowercase();
+    let terms: Vec<&str> = whole.split_whitespace().collect();
+    let listed = crate::space::list(dir)
+        .ok_or_else(|| format!("Windows wouldn't open {folder}. It may be gone or locked."))?;
+    let mut found: Vec<(u32, bool, String, crate::space::Ent)> = listed
+        .into_iter()
+        .filter_map(|e| {
+            let low = e.name.to_lowercase();
+            if !terms.iter().all(|t| low.contains(t)) || (terms.is_empty() && e.hidden) {
+                return None;
+            }
+            let close = terms.first().map_or(0, |t| closeness(&low, &whole, t));
+            Some((close, !e.dir, low, e))
+        })
+        .collect();
+    found.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    let total = found.len() as u64;
+    let recent = recent();
+    let hits = found
+        .into_iter()
+        .take(limit)
+        .map(|(_, _, low, e)| {
+            let path = dir.join(&e.name).display().to_string();
+            Hit {
+                opened: opened(&recent, &low, || Some(path.clone())),
+                kind: kind_of(&low, e.dir),
+                name: e.name,
+                path,
+                folder: folder.to_string(),
+                dir: e.dir,
+                size: (!e.dir).then_some(e.size),
+                modified: (e.modified > 0).then_some(e.modified),
+            }
+        })
+        .collect();
+    Ok(Results {
+        query: query.to_string(),
+        apps: Vec::new(),
+        hits,
+        total,
+        micros: started.elapsed().as_micros() as u64,
+    })
 }
 
 /// Roughly how much memory the index takes now.
@@ -2783,6 +2897,51 @@ mod tests {
         assert_eq!(names[..3], ["report", "report.js", "Report 2026.pdf"]);
         assert_eq!(r.hits[1].opened, Some(now - 600));
         assert_eq!(r.hits[2].opened, None);
+        set_recent(Vec::new());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn folders_you_use_come_first_and_can_be_looked_into() {
+        let _turn = SHARED.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!("begone-inside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        for f in [
+            "Users/me/Downloads/Invoices",
+            "code/downloads",
+            "work/sets/plans",
+            "a/plans",
+        ] {
+            fs::create_dir_all(d.join(f)).unwrap();
+        }
+        fs::write(d.join("Users/me/Downloads/b invoice.pdf"), b"12").unwrap();
+        fs::write(d.join("Users/me/Downloads/apples.txt"), b"x").unwrap();
+        fs::write(d.join("work/sets/plans/x.txt"), b"x").unwrap();
+        let sep = std::path::MAIN_SEPARATOR;
+        let root = format!("{}{sep}", d.display());
+        set_index(vec![walk_volume(&root)]);
+        set_apps(Vec::new());
+        set_recent(vec![(
+            format!("{root}work{sep}sets{sep}plans{sep}x.txt"),
+            5,
+        )]);
+
+        let r = search("downloads", Kind::All, 20);
+        let want = format!("{root}Users{sep}me{sep}Downloads");
+        assert_eq!(r.hits[0].path, want, "the user's own folder first");
+        let r = search("plans", Kind::All, 20);
+        assert!(r.hits[0].path.contains("work"), "the folder in use first");
+
+        let all = inside(&want, "", 20).unwrap();
+        let names: Vec<_> = all.hits.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["Invoices", "apples.txt", "b invoice.pdf"]);
+        assert_eq!(all.hits[2].size, Some(2));
+        let some = inside(&want, "inv", 20).unwrap();
+        let names: Vec<_> = some.hits.iter().map(|h| h.name.as_str()).collect();
+        assert_eq!(names, ["Invoices", "b invoice.pdf"]);
+        assert_eq!(inside(&want, "", 1).unwrap().total, 3);
+        assert!(inside(&format!("{root}nowhere"), "", 20).is_err());
+        assert!(inside("nowhere", "", 20).is_err());
         set_recent(Vec::new());
         let _ = fs::remove_dir_all(&d);
     }

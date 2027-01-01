@@ -305,7 +305,8 @@ pub fn start_program(path: &Path) -> Result<(), String> {
 /// Open a file or folder the way double-clicking it in File Explorer would.
 /// Open a web address in the default browser. Only https addresses.
 pub fn open_url(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") {
+    let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1");
+    if !url.starts_with("https://") && !local {
         return Err("Only web addresses can be opened.".into());
     }
     #[cfg(windows)]

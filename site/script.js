@@ -304,7 +304,7 @@
         sweepAllBtn.textContent = 'All clear';
       } else {
         sweepAllBtn.disabled = false;
-        sweepAllBtn.textContent = `Sweep all safe (${formatSize(remainingMB)})`;
+        sweepAllBtn.textContent = `Move the safe ones (${formatSize(remainingMB)})`;
       }
     }
 
@@ -407,7 +407,7 @@
                     </div>
                   </div>
                   <button type="button" class="aw-hold-btn">
-                    <span>Move to Safe Hold</span>
+                    <span>Move to holding area</span>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <line x1="5" y1="12" x2="19" y2="12"></line>
                       <polyline points="12 5 19 12 12 19"></polyline>
@@ -870,8 +870,7 @@
         g.slice(0, Math.max(1, 8 - shown)).forEach(({ f: [type, name, where] }) => {
           const row = el('div', 'hit');
           row.style.setProperty('--i', i++);
-          const ico = el('span', 'hit-ico' + (type === 'folder' ? ' folder' : ''));
-          ico.style.setProperty('--ic', color);
+          const ico = el('span', 'hit-ico' + (type === 'folder' || type === 'app' ? ` ${type}` : ''));
           const n = el('span', 'hit-name');
           const at = name.toLowerCase().indexOf(q);
           n.append(name.slice(0, at), el('mark', null, name.slice(at, at + q.length)), name.slice(at + q.length));
@@ -990,7 +989,7 @@
     root.dataset.theme = next;
     try { localStorage.setItem('begone-theme', next); } catch (e) {}
     const meta = document.querySelectorAll('meta[name="theme-color"]');
-    meta.forEach((m) => m.setAttribute('content', next === 'light' ? '#f5efe3' : '#0a0c0a'));
+    meta.forEach((m) => m.setAttribute('content', next === 'light' ? '#faf8f4' : '#0c0c0b'));
     say();
   });
 })();

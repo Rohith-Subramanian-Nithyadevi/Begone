@@ -26,6 +26,9 @@ pub struct Node {
     pub s: u64,
     /// Files under it.
     pub f: u64,
+    /// Unix seconds of the newest change under it.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub m: u64,
     /// A file, not a folder.
     #[serde(skip_serializing_if = "is_false")]
     pub file: bool,
@@ -87,7 +90,9 @@ pub(crate) struct Ent {
     /// A symbolic link or junction: skipped, so nothing is counted twice.
     pub link: bool,
     /// Bytes it takes on this PC (cloud-only files count as zero).
-    size: u64,
+    pub size: u64,
+    /// Unix seconds it was last changed (0 when unknown).
+    pub modified: u64,
 }
 
 /// List a folder without opening any file in it. On Windows this reads sizes
@@ -161,6 +166,11 @@ pub(crate) fn list(dir: &Path) -> Option<Vec<Ent>> {
                 } else {
                     (u64::from(data.nFileSizeHigh) << 32) | u64::from(data.nFileSizeLow)
                 },
+                modified: crate::memory::filetime_to_unix(
+                    (u64::from(data.ftLastWriteTime.dwHighDateTime) << 32)
+                        | u64::from(data.ftLastWriteTime.dwLowDateTime),
+                )
+                .unwrap_or(0),
             });
         }
         // SAFETY: `handle` is open and `data` is valid for writes.
@@ -193,6 +203,12 @@ pub(crate) fn list(dir: &Path) -> Option<Vec<Ent>> {
                     dir: ft.is_dir(),
                     link: ft.is_symlink(),
                     size,
+                    modified: e
+                        .metadata()
+                        .and_then(|m| m.modified())
+                        .ok()
+                        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |d| d.as_secs()),
                 })
             })
             .collect(),
@@ -225,11 +241,13 @@ pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
         }
         files += 1;
         bytes += e.size;
+        node.m = node.m.max(e.modified);
         if e.size >= w.floor && depth < MAX_DEPTH {
             big_files.push(Node {
                 n: e.name,
                 s: e.size,
                 f: 1,
+                m: e.modified,
                 file: true,
                 ..Default::default()
             });
@@ -251,6 +269,7 @@ pub fn walk(dir: &Path, name: String, depth: usize, w: &Walk) -> Node {
         node.s += k.s;
         node.f += k.f;
         node.xc += k.xc;
+        node.m = node.m.max(k.m);
     }
 
     let total = node.s;
@@ -326,6 +345,7 @@ pub fn children(dir: &Path, name: String, w: &Walk) -> Node {
         n: e.name,
         s: e.size,
         f: 1,
+        m: e.modified,
         file: true,
         ..Default::default()
     }));
@@ -333,6 +353,7 @@ pub fn children(dir: &Path, name: String, w: &Walk) -> Node {
         node.s += k.s;
         node.f += k.f;
         node.xc += k.xc;
+        node.m = node.m.max(k.m);
     }
     kids.sort_by_key(|k| std::cmp::Reverse(k.s));
     for extra in kids.drain(kids.len().min(MAX_CHILDREN)..) {
@@ -376,6 +397,8 @@ mod tests {
         assert_eq!(names, ["b.bin", "sub", "a.bin"]);
         let sub = &n.k[1];
         assert_eq!((sub.s, sub.f, sub.file, sub.k.len()), (25, 2, false, 0));
+        // Written just now: every item and the folder say so.
+        assert!(n.m > 1_700_000_000 && n.k.iter().all(|k| k.m > 1_700_000_000));
         let _ = fs::remove_dir_all(&base);
     }
 

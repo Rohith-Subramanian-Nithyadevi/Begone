@@ -4,7 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fetch</title>
-  <link rel="stylesheet" href="filetypes.css">
   <link rel="stylesheet" href="bar.css">
 </head>
 <body class="no-blur">
@@ -19,6 +18,7 @@
             <circle cx="8.5" cy="8.5" r="5.75" fill="none" stroke="currentColor" stroke-width="2"/>
             <path d="M13 13l4.25 4.25" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
+          <button class="tag" id="crumb" type="button" hidden title="Go back (left arrow)"></button>
           <button class="tag" id="tag" type="button" hidden aria-label="Stop looking only in this kind"></button>
           <input id="q" type="text" placeholder="Fetch a file, folder or app" spellcheck="false" autocomplete="off" aria-label="Search files, folders and apps" aria-controls="list">
           <span class="keys" id="keys" data-tauri-drag-region></span>
@@ -40,6 +40,7 @@
     </div>
   </div>
   <script src="filetypes.js"></script>
+  <script src="web.js"></script>
   <script src="bar.js"></script>
 </body>
 </html>

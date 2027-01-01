@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Begone</title>
   <script src="theme.js"></script>
-  <link rel="stylesheet" href="filetypes.css">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -27,21 +26,18 @@
         <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
         <span>Fetch</span><kbd>Ctrl K</kbd>
       </button>
-      <p class="nav-group">Storage</p>
       <ul class="nav">
         <li><button class="nav-item" data-view="overview" aria-current="page">Overview</button></li>
-        <li><button class="nav-item" data-view="space">Space<span class="nav-note" id="nav-space"></span></button></li>
-        <li><button class="nav-item" data-view="cleanup">Clean up<span class="nav-note" id="nav-cleanup"></span></button></li>
+        <li><button class="nav-item" data-view="storage">Storage<span class="nav-note" id="nav-storage"></span></button></li>
         <li><button class="nav-item" data-view="holding">Holding area<span class="nav-note" id="nav-holding"></span></button></li>
       </ul>
-      <p class="nav-group">This PC</p>
-      <ul class="nav">
+      <ul class="nav nav-gap">
         <li><button class="nav-item" data-view="memory">Memory<span class="nav-note" id="nav-memory"></span></button></li>
         <li><button class="nav-item" data-view="startup">Startup<span class="nav-note" id="nav-startup"></span></button></li>
-        <li><button class="nav-item" data-view="privacy">Mic, camera, location<span class="nav-note live-dot" id="nav-privacy"></span></button></li>
+        <li><button class="nav-item" data-view="privacy">Privacy<span class="nav-note live-dot" id="nav-privacy"></span></button></li>
         <li><button class="nav-item" data-view="usb">Pen drives<span class="nav-note" id="nav-usb"></span></button></li>
       </ul>
-      <ul class="nav nav-end">
+      <ul class="nav nav-gap">
         <li><button class="nav-item" data-view="settings">Settings<span class="nav-note" id="nav-settings"></span></button></li>
       </ul>
       <div class="rail-foot">
@@ -54,48 +50,44 @@
       <!-- Overview -->
       <section class="view" id="view-overview" aria-labelledby="overview-title">
         <header class="page-head">
-          <h1 id="overview-title">See where your space goes, and what can go.</h1>
+          <h1 id="overview-title">Overview</h1>
+          <p class="sub" id="last-scan"></p>
         </header>
 
-        <aside class="info" id="info" aria-labelledby="info-title">
-          <div class="info-icon" aria-hidden="true">i</div>
-          <div class="info-body">
-            <h2 id="info-title">How Begone works things out</h2>
-            <div id="info-more">
-              <p>Begone first adds up every file on the drive or in the folder you pick, so each gigabyte has a place. Then it matches the folders in AppData, ProgramData, Program Files, your game folders and Temp to the apps that Windows, Steam, Epic, GOG, Ubisoft and the Microsoft Store say are installed. Windows’ own records of when each app last ran tell it what you still use.</p>
-              <ul class="info-rules">
-                <li><b>Leftover:</b> no installed app owns the folder, and nothing has changed it for a while.</li>
-                <li><b>Cache, logs, temporary files:</b> data an app makes again by itself.</li>
-                <li><b>Unused app:</b> installed, but not opened for months.</li>
-              </ul>
-              <p>Scanning only reads. Remove moves an item to the holding area, where you can put it back. Its space comes back when you delete it from there for good.</p>
+        <div id="setup">
+          <ul class="rows" id="targets" role="radiogroup" aria-label="Drive or folder to scan"></ul>
+          <div class="scan-row">
+            <button class="btn btn-primary" id="scan-btn">Scan</button>
+            <button class="btn btn-quiet" id="folder-btn">Choose a folder…</button>
+          </div>
+          <div class="progress" id="progress" hidden aria-live="polite">
+            <div class="progress-line" id="progress-space-line">
+              <span class="spinner" aria-hidden="true"></span>
+              <p id="progress-space">Adding up folders…</p>
+              <button class="link" id="stop-btn">Stop</button>
+            </div>
+            <div class="progress-line" id="progress-findings-line">
+              <span class="spinner" aria-hidden="true"></span>
+              <p id="progress-findings">Matching folders to installed apps…</p>
             </div>
           </div>
-          <button class="link info-toggle" id="info-toggle" aria-expanded="true" aria-controls="info-more">Hide</button>
-        </aside>
-
-        <div class="setup" id="setup">
-          <div class="setup-head">
-            <h2>What should Begone look at?</h2>
-            <p class="sub">Pick a drive, or choose one folder.</p>
-          </div>
-          <div class="targets" id="targets" role="radiogroup" aria-label="Drive or folder to scan"></div>
+          <p class="error" id="scan-error" hidden role="alert"></p>
           <div class="rights-note" id="rights-note" hidden>
-            <p>Some Windows folders, like restore points, open only with administrator rights. Without them, Begone counts that space as one block it can’t look inside.</p>
-            <button class="btn" id="admin-btn">Restart as administrator</button>
+            <p>Some Windows folders, like restore points, open only with administrator rights. Without them, Begone counts that space as one block.</p>
+            <button class="btn btn-sm" id="admin-btn">Restart as administrator</button>
           </div>
           <details class="options" id="options">
             <summary>Scan settings</summary>
             <div class="options-grid">
               <label class="check">
                 <input type="checkbox" id="opt-findings" checked>
-                <span>Also look for things to clean up<small>Leftovers, caches, logs and unused apps on this PC.</small></span>
+                <span>Also look for things to remove<small>Leftovers, caches, logs and unused apps on this PC.</small></span>
               </label>
               <label class="check">
                 <input type="checkbox" id="opt-all">
                 <span>Show folders Begone can’t explain<small>No known owner, but something still writes to them.</small></span>
               </label>
-              <label>Hide findings smaller than
+              <label>Hide anything smaller than
                 <select id="opt-min">
                   <option value="1MB">1 MB</option>
                   <option value="10MB" selected>10 MB</option>
@@ -112,98 +104,74 @@
               </label>
             </div>
           </details>
-          <div class="scan-row">
-            <button class="btn btn-primary btn-big" id="scan-btn">Scan</button>
-            <p class="last-scan" id="last-scan"></p>
-          </div>
-          <div class="progress" id="progress" hidden aria-live="polite">
-            <div class="progress-line" id="progress-space-line">
-              <span class="spinner" aria-hidden="true"></span>
-              <p id="progress-space">Adding up folders…</p>
-              <button class="link" id="stop-btn">Stop</button>
+          <details class="info" id="info">
+            <summary>How Begone works things out</summary>
+            <div>
+              <p>Begone adds up every file on the drive or folder you pick. Then it matches the folders in AppData, ProgramData, Program Files, your game folders and Temp to the apps that Windows, Steam, Epic, GOG, Ubisoft and the Microsoft Store say are installed. Windows’ own records of when each app last ran tell it what you still use.</p>
+              <p>A <b>leftover</b> is a folder no installed app owns, unchanged for a while. <b>Caches, logs and temporary files</b> are data an app makes again by itself. An <b>unused app</b> is installed but hasn’t been opened for months.</p>
+              <p>Scanning only reads. What you remove goes to the holding area, where you can put it back. Its space comes back when you delete it from there.</p>
             </div>
-            <div class="progress-line" id="progress-findings-line">
-              <span class="spinner" aria-hidden="true"></span>
-              <p id="progress-findings">Matching folders to installed apps…</p>
-            </div>
-          </div>
-          <p class="error" id="scan-error" hidden role="alert"></p>
+          </details>
         </div>
 
-        <div class="results" id="results" hidden>
-          <section class="usage" aria-labelledby="usage-title">
-            <div class="usage-head">
+        <div id="results" hidden>
+          <section class="section" aria-labelledby="usage-title">
+            <div class="section-head">
               <h2 id="usage-title"></h2>
-              <p class="usage-free" id="usage-free"></p>
+              <p class="muted num" id="usage-free"></p>
             </div>
-            <div class="bar bar-lg" id="usage-bar"></div>
-            <ul class="legend" id="usage-legend"></ul>
-            <p class="fine" id="usage-note"></p>
+            <ul class="rows" id="usage-list"></ul>
+            <p class="fine small" id="usage-note"></p>
           </section>
-          <div class="cards">
-            <section class="card" aria-labelledby="clean-title">
+          <section class="section" aria-labelledby="clean-title">
+            <div class="section-head">
               <h2 id="clean-title"></h2>
-              <ul class="mini-list" id="clean-list"></ul>
-              <button class="btn btn-primary" id="to-cleanup">Review and clean up</button>
-            </section>
-            <section class="card" aria-labelledby="big-title">
-              <h2 id="big-title">Biggest folders</h2>
-              <ul class="mini-list" id="big-list"></ul>
-              <button class="btn" id="to-space">Explore all the space</button>
-            </section>
-          </div>
-          <section class="facts-strip" aria-label="About this scan">
-            <p id="scan-facts"></p>
-            <ul id="scan-notes"></ul>
+              <button class="btn btn-sm" id="to-cleanup">Review</button>
+            </div>
+            <ul class="rows" id="clean-list"></ul>
           </section>
-          <section class="history" id="history-box" hidden aria-labelledby="history-title">
+          <section class="section" aria-labelledby="big-title">
+            <div class="section-head">
+              <h2 id="big-title">Biggest folders</h2>
+              <button class="btn btn-sm" id="to-space">Open the tree</button>
+            </div>
+            <ul class="rows" id="big-list"></ul>
+          </section>
+          <section class="section" id="history-box" hidden aria-labelledby="history-title">
             <h2 id="history-title">Earlier scans</h2>
             <table class="history-table">
-              <thead><tr><th scope="col">When</th><th scope="col">Scanned</th><th scope="col">Free then</th><th scope="col">Could clean up</th></tr></thead>
+              <thead><tr><th scope="col">When</th><th scope="col">Scanned</th><th scope="col">Free then</th><th scope="col">Could be removed</th></tr></thead>
               <tbody id="history"></tbody>
             </table>
           </section>
+          <section class="section fine small" aria-label="About this scan">
+            <p id="scan-facts"></p>
+            <ul id="scan-notes"></ul>
+          </section>
         </div>
       </section>
 
-      <!-- Space -->
-      <section class="view" id="view-space" hidden aria-labelledby="space-title">
-        <header class="page-head">
-          <nav class="crumbs" id="crumbs" aria-label="Folder path"></nav>
-          <div class="space-title-row">
-            <h1 id="space-title">Space</h1>
-            <p class="space-total" id="space-total"></p>
-          </div>
-          <p class="sub" id="space-note"></p>
+      <!-- Storage: every file as a tree, what can be removed, and Windows' own clean-up -->
+      <section class="view full" id="view-storage" hidden aria-labelledby="storage-title">
+        <header class="full-head">
+          <h1 id="storage-title">Storage</h1>
+          <p class="muted num" id="storage-total"></p>
+          <div class="seg end" id="storage-tabs" role="tablist" aria-label="What to show"></div>
         </header>
-        <div class="bar" id="space-bar"></div>
-        <ul class="space-list" id="space-list"></ul>
-        <div class="empty" id="space-empty" hidden></div>
-      </section>
-
-      <!-- Clean up -->
-      <section class="view" id="view-cleanup" hidden aria-labelledby="cleanup-title">
-        <header class="page-head">
-          <h1 id="cleanup-title">Clean up</h1>
-          <p class="sub">Remove moves an item to the holding area. Nothing is deleted until you delete it from there.</p>
-        </header>
-        <div class="panel wc" id="wincleanup" aria-labelledby="wc-title"></div>
-        <div class="toolbar" id="cleanup-tools">
-          <input type="search" id="search" placeholder="Filter by app or folder" aria-label="Filter by app or folder">
-          <select id="sort" aria-label="Order">
-            <option value="size">Biggest first</option>
-            <option value="sure">Safest first</option>
-            <option value="old">Oldest first</option>
-            <option value="name">By name</option>
-          </select>
-          <button class="link" id="scope-btn" hidden></button>
+        <div class="full-tools" id="storage-tools">
+          <input type="search" id="storage-q" placeholder="Filter by name" aria-label="Filter by name" autocomplete="off" spellcheck="false">
+          <select id="storage-kind" aria-label="Kind"></select>
+          <button class="btn end" id="storage-safe" type="button">Select the safe ones</button>
         </div>
-        <div class="groups" id="groups"></div>
-        <div class="empty" id="cleanup-empty" hidden></div>
-        <div class="selbar" id="selbar" hidden>
-          <p id="sel-text"></p>
-          <button class="btn btn-quiet" id="sel-clear">Clear</button>
-          <button class="btn btn-primary" id="sel-remove">Remove selected</button>
+        <div id="storage-all"></div>
+        <div id="storage-can"></div>
+        <div class="wc" id="wincleanup"></div>
+        <div class="empty" id="storage-empty" hidden></div>
+        <div class="about" id="storage-about" aria-live="off"></div>
+        <div class="full-foot" id="storage-foot">
+          <p id="storage-sum"></p>
+          <button class="btn btn-quiet" id="storage-clear" type="button">Clear</button>
+          <button class="btn btn-primary" id="storage-go" type="button">Move to holding area</button>
         </div>
       </section>
 
@@ -217,42 +185,40 @@
           <button class="btn btn-danger" id="empty-btn">Delete all for good</button>
           <button class="link" id="held-folder">Show the folder in File Explorer</button>
         </div>
-        <ul class="held-list" id="held-list"></ul>
+        <ul class="rows" id="held-list"></ul>
         <div class="empty" id="held-empty" hidden>
           <p class="empty-title">Nothing is in the holding area.</p>
-          <p>When you remove something in Clean up, it waits here until you put it back or delete it for good.</p>
+          <p>When you remove something in Storage, it waits here until you put it back or delete it for good.</p>
         </div>
       </section>
 
       <!-- Fetch: find files, folders and apps -->
       <section class="view view-fetch" id="view-fetch" hidden aria-labelledby="fetch-title">
         <h1 class="sr-only" id="fetch-title">Fetch</h1>
-        <div class="fetch-box">
+        <div class="search-line">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
+          <span class="search-in" id="fetch-in" hidden></span>
           <input type="search" id="fetch-q" placeholder="Find a file, folder or app" aria-label="Find a file, folder or app" autocomplete="off" spellcheck="false">
           <span class="fetch-time" id="fetch-time" aria-live="polite"></span>
         </div>
-        <div class="chips" id="fetch-kinds" role="radiogroup" aria-label="Kind of file"></div>
+        <div class="seg fetch-kinds" id="fetch-kinds" role="radiogroup" aria-label="Kind of file"></div>
         <div class="fetch-status" id="fetch-status"></div>
         <ul class="app-hits" id="fetch-apps" aria-label="Apps"></ul>
         <ul class="hits" id="fetch-hits" role="listbox" aria-label="Files and folders"></ul>
         <div class="empty" id="fetch-empty" hidden></div>
+        <div class="web-hits" id="fetch-web"></div>
       </section>
 
       <!-- Memory -->
-      <section class="view" id="view-memory" hidden aria-labelledby="memory-title">
-        <header class="page-head">
-          <div class="space-title-row">
-            <h1 id="memory-title">Memory</h1>
-            <p class="space-total" id="mem-total"></p>
-          </div>
-          <p class="sub">What each app holds in RAM right now, refreshed every two seconds. Begone flags apps that sit in the background without you using them.</p>
+      <section class="view full" id="view-memory" hidden aria-labelledby="memory-title">
+        <header class="full-head">
+          <h1 id="memory-title">Memory</h1>
+          <p class="muted num" id="mem-total"></p>
+          <div class="seg end" id="mem-tabs" role="tablist" aria-label="Which apps"></div>
         </header>
-        <div class="bar bar-lg mem-bar" id="mem-bar"></div>
-        <ul class="legend" id="mem-legend"></ul>
-        <div class="flagged hogs" id="mem-hogs" hidden></div>
-        <div class="flagged" id="mem-flagged" hidden></div>
-        <div id="mem-groups"></div>
+        <div id="mem-table"></div>
+        <div class="empty" id="mem-empty" hidden></div>
+        <div class="about" id="mem-about"></div>
       </section>
 
       <!-- Startup -->
@@ -268,7 +234,7 @@
       <!-- Mic and camera -->
       <section class="view" id="view-privacy" hidden aria-labelledby="privacy-title">
         <header class="page-head">
-          <h1 id="privacy-title">Mic, camera and location</h1>
+          <h1 id="privacy-title">Privacy</h1>
           <p class="sub">Apps that have used your microphone, camera or location, from Windows’ own records. Turn access off for any of them, or for everything.</p>
         </header>
         <div class="devices" id="devices"></div>
@@ -277,7 +243,7 @@
       <!-- Pen drives -->
       <section class="view" id="view-usb" hidden aria-labelledby="usb-title">
         <header class="page-head">
-          <div class="space-title-row">
+          <div class="section-head">
             <h1 id="usb-title">Pen drives</h1>
             <button class="btn btn-sm" id="usb-refresh">Look again</button>
           </div>
@@ -287,7 +253,7 @@
           <p>Formatting needs administrator rights. You can look at your drives without them.</p>
           <button class="btn" id="usb-admin">Restart as administrator</button>
         </div>
-        <div class="disks" id="disks"></div>
+        <ul class="rows" id="disks"></ul>
         <div class="empty" id="usb-empty" hidden></div>
       </section>
 
@@ -302,26 +268,30 @@
             <button class="btn btn-primary" id="bar-open" type="button">Open the bar now</button>
           </div>
           <p class="sub">A search bar that pops up over whatever you’re doing. Type part of a name, press Enter, and it opens.</p>
-          <ul class="bar-settings" id="bar-settings"></ul>
+          <ul class="rows" id="bar-settings"></ul>
           <div class="copilot-guide" id="copilot-guide"></div>
+        </section>
+        <section class="panel" id="web-panel" aria-labelledby="web-title">
+          <div class="panel-head">
+            <h2 id="web-title">Web and AI</h2>
+          </div>
+          <p class="sub">When something isn’t on this PC, pass what you typed to a search engine or an AI site. It opens in your browser, and your text leaves the PC only when you press Enter on that row.</p>
+          <ul class="rows" id="web-settings"></ul>
         </section>
         <section class="panel" aria-labelledby="fb-title">
           <div class="panel-head">
             <h2 id="fb-title">Feedback</h2>
           </div>
-          <p class="fine">Rate Begone and say what to fix or add. It opens as a GitHub issue marked feedback, ready for you to post.</p>
-          <div class="support">
-            <p class="fine">Begone is free. If it helped, a star on GitHub is the best way to support it.</p>
-            <button class="btn star-btn" id="star-btn" type="button"><span class="star-ic" aria-hidden="true">★</span> Star on GitHub</button>
-          </div>
+          <p class="fine">Rate Begone and say what to fix or add. It opens as a GitHub issue, ready for you to post. A star on GitHub helps too.</p>
+          <p><button class="btn" id="star-btn" type="button">Star Begone on GitHub</button></p>
           <form class="fb" id="fb">
             <fieldset class="stars">
-              <legend class="visually-hidden">Your rating</legend>
-              <input type="radio" name="stars" id="fb5" value="5"><label for="fb5" title="5 stars">★</label>
-              <input type="radio" name="stars" id="fb4" value="4"><label for="fb4" title="4 stars">★</label>
-              <input type="radio" name="stars" id="fb3" value="3"><label for="fb3" title="3 stars">★</label>
-              <input type="radio" name="stars" id="fb2" value="2"><label for="fb2" title="2 stars">★</label>
-              <input type="radio" name="stars" id="fb1" value="1"><label for="fb1" title="1 star">★</label>
+              <legend class="sr-only">Your rating</legend>
+              <input type="radio" name="stars" id="fb5" value="5"><label for="fb5" title="5 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+              <input type="radio" name="stars" id="fb4" value="4"><label for="fb4" title="4 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+              <input type="radio" name="stars" id="fb3" value="3"><label for="fb3" title="3 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+              <input type="radio" name="stars" id="fb2" value="2"><label for="fb2" title="2 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+              <input type="radio" name="stars" id="fb1" value="1"><label for="fb1" title="1 star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
             </fieldset>
             <textarea id="fb-text" rows="4" maxlength="2000" aria-label="Your review" placeholder="What works, what doesn’t, what you’d like next"></textarea>
             <div class="fb-foot">
@@ -343,25 +313,22 @@
             <p class="fine" id="data-total"></p>
           </div>
           <p class="sub">What Begone keeps for itself. Clearing these never touches your files or the holding area.</p>
-          <ul class="data-list" id="data-list"></ul>
+          <ul class="rows" id="data-list"></ul>
         </section>
         <section class="panel" aria-labelledby="changes-title">
           <div class="panel-head">
             <h2 id="changes-title">Changes Begone made</h2>
           </div>
           <p class="sub">Apps ended, startup items and mic, camera or location access turned off or on. Undo any of them here.</p>
-          <ul class="changes" id="changes"></ul>
+          <ul class="rows" id="changes"></ul>
           <p class="fine" id="changes-empty" hidden>Nothing yet.</p>
         </section>
       </section>
     </main>
   </div>
 
-  <dialog class="dialog dialog-welcome" id="welcome" aria-labelledby="welcome-title">
+  <dialog class="dialog" id="welcome" aria-labelledby="welcome-title">
     <form method="dialog">
-      <div class="welcome-art" aria-hidden="true">
-        <div class="welcome-pill"><span class="welcome-dot"></span><span>Fetch a file, folder or app</span></div>
-      </div>
       <h2 id="welcome-title">Find anything without opening Begone</h2>
       <div class="dialog-body" id="welcome-body"></div>
       <div class="dialog-actions">
@@ -426,6 +393,9 @@
   <script src="demo-data.js"></script>
   <script src="app.js"></script>
   <script src="filetypes.js"></script>
+  <script src="tree.js"></script>
+  <script src="storage.js"></script>
+  <script src="web.js"></script>
   <script src="tools.js"></script>
   <script src="fetchbar.js"></script>
 </body>

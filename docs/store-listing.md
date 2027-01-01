@@ -79,21 +79,25 @@ Paste this into the box Partner Center shows for restricted capabilities:
 >
 > WHAT'S INSIDE
 > • Overview: your drive split into Windows, apps, games, your files and more.
-> • Clean up: leftovers, caches, logs, temporary files and apps you haven't opened in months, each
->   with its reason and how sure Begone is.
+> • Storage: every folder by size, in a tree you open down to single files. Leftovers, caches, logs
+>   and apps you haven't opened in months are marked, each with its reason and how sure Begone is.
 > • Fetch: press Ctrl + Space anywhere to find files, folders and apps instantly. Filter by
 >   documents, pictures, videos, music and more, and drag any result straight into a chat, email or
->   upload box.
-> • Memory, startup apps, and which apps used your microphone or camera.
-> • Pen drives: see what's on them and eject safely.
+>   upload box. Press the right arrow on a folder to look inside it.
+> • Not on your PC? Fetch can pass what you typed to a search engine or AI site you choose. It's off
+>   until you turn it on, and your text is sent only when you press Enter.
+> • Memory by app and process, startup apps, and which apps used your microphone, camera or location.
+> • Pen drives: format them, or repair one Windows can't open.
 >
 > FREE AND OPEN SOURCE
-> No ads, no account, no tracking. Begone collects nothing and works entirely on your PC.
+> No ads, no account, no tracking. Begone collects nothing and does its work on your PC.
 > The source code is on GitHub under the MIT License.
 
 **What's new in this version:**
 
-> Drag results from the search bar into any app. Separate Videos and Music filters. Smoother updates.
+> A new look in black and warm white. Storage is now one tree of folders and files. Look inside folders
+> from the search bar, and search the web or an AI site when it isn't on your PC. Search is ready sooner
+> after you sign in, and Begone uses less memory.
 
 **Product features** (one per line, up to 20):
 
@@ -103,6 +107,8 @@ Paste this into the box Partner Center shows for restricted capabilities:
 > Holding area: undo any removal
 > Ctrl + Space search for files, folders and apps
 > Drag search results into any app
+> Look inside folders without leaving the search
+> Optional web and AI search, off until you turn it on
 > Filter by documents, pictures, videos and music
 > Memory and startup apps at a glance
 > See which apps used your mic or camera
@@ -112,7 +118,7 @@ Paste this into the box Partner Center shows for restricted capabilities:
 
 > storage cleaner, disk cleanup, free up space, file search, leftovers, cache cleaner, app launcher
 
-**Screenshots:** upload the seven 1920×1080 images in `docs/store-screenshots/` (already numbered
+**Screenshots:** upload the eight 1920×1080 images in `docs/store-screenshots/` (already numbered
 in the order to show them). At least one is required, up to ten.
 
 **Store logos:** optional; the package's own logos are used if you skip them.

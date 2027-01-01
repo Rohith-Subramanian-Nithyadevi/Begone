@@ -115,31 +115,24 @@
   const state = {
     info: null,
     drives: [],
-    prefs: { target: null, folder: null, infoClosed: false },
+    prefs: { target: null, folder: null },
     last: null, // { target, label, scannedAt, space, report }
     history: [],
     held: { folder: "", items: [] },
     view: "overview",
-    spaceStack: [], // nodes from the scan's root down to the folder on screen
-    scope: "target",
-    query: "",
-    sort: "size",
     selected: new Set(), // finding paths
-    open: new Set(), // finding ids with details open
-    collapsed: new Set(), // category keys
     busy: false,
   };
 
   // What Begone found, by the category people see.
   const CATS = [
-    { key: "leftover", name: "Leftovers", note: "Folders from apps that are no longer installed.", color: "var(--leftover)" },
-    { key: "cache", name: "Caches", note: "Data apps and games build again by themselves when needed.", color: "var(--cache)" },
-    { key: "logs", name: "Logs and crash reports", note: "Only read when something goes wrong.", color: "var(--logs)" },
-    { key: "temp", name: "Temporary files", note: "Left behind by installers and programs.", color: "var(--temp)" },
-    { key: "unused", name: "Apps you haven’t opened in a while", note: "Remove these with their own uninstaller, so Windows stays in step.", color: "var(--unused)" },
-    { key: "unknown", name: "Folders Begone can’t explain", note: "No known owner, but something still writes to them. Look before you remove.", color: "var(--unknown)" },
+    { key: "leftover", name: "Leftovers", note: "Folders from apps that are no longer installed." },
+    { key: "cache", name: "Caches", note: "Data apps and games build again by themselves when needed." },
+    { key: "logs", name: "Logs and crash reports", note: "Only read when something goes wrong." },
+    { key: "temp", name: "Temporary files", note: "Left behind by installers and programs." },
+    { key: "unused", name: "Apps you haven’t opened in a while", note: "Remove these with their own uninstaller, so Windows stays in step." },
+    { key: "unknown", name: "Folders Begone can’t explain", note: "No known owner, but something still writes to them. Look before you remove." },
   ];
-  const CAT = Object.fromEntries(CATS.map((c) => [c.key, c]));
   function catOf(f) {
     if (f.kind === "Leftover") return "leftover";
     if (f.kind === "UnusedApp") return "unused";
@@ -152,16 +145,15 @@
 
   // Parts of a drive, in the order the bar shows them.
   const GROUPS = [
-    { key: "system", name: "Windows and system", color: "var(--g-system)" },
-    { key: "apps", name: "Apps and app data", color: "var(--g-apps)" },
-    { key: "games", name: "Games", color: "var(--g-games)" },
-    { key: "files", name: "Your files", color: "var(--g-files)" },
-    { key: "memory", name: "Memory and sleep files", color: "var(--g-memory)" },
-    { key: "recycle", name: "Recycle Bin", color: "var(--g-recycle)" },
-    { key: "other", name: "Other folders", color: "var(--g-other)" },
-    { key: "hidden", name: "Couldn’t look inside", color: "var(--g-hidden)" },
+    { key: "system", name: "Windows and system" },
+    { key: "apps", name: "Apps and app data" },
+    { key: "games", name: "Games" },
+    { key: "files", name: "Your files" },
+    { key: "memory", name: "Memory and sleep files" },
+    { key: "recycle", name: "Recycle Bin" },
+    { key: "other", name: "Other folders" },
+    { key: "hidden", name: "Couldn’t look inside" },
   ];
-  const GROUP = Object.fromEntries(GROUPS.map((g) => [g.key, g]));
 
   // ---------- Small helpers ----------
 
@@ -183,24 +175,6 @@
     }
     return el;
   }
-
-  const SVG = "http://www.w3.org/2000/svg";
-  function icon(d) {
-    const s = document.createElementNS(SVG, "svg");
-    s.setAttribute("viewBox", "0 0 16 16");
-    s.setAttribute("aria-hidden", "true");
-    const p = document.createElementNS(SVG, "path");
-    p.setAttribute("d", d);
-    p.setAttribute("fill", "none");
-    p.setAttribute("stroke", "currentColor");
-    p.setAttribute("stroke-width", "1.4");
-    p.setAttribute("stroke-linecap", "round");
-    p.setAttribute("stroke-linejoin", "round");
-    s.append(p);
-    return s;
-  }
-  const ICON_FOLDER = "M2 4.5h4l1.5 1.5H14v6.5H2z M9 9.5h3.5 M11 8l1.5 1.5L11 11";
-  const ICON_CHEV = "M4 6l4 4 4-4";
 
   function bytes(n) {
     if (!Number.isFinite(n) || n < 1024) return `${Math.max(0, Math.round(n || 0))} B`;
@@ -242,11 +216,6 @@
   const lower = (s) => String(s).toLowerCase();
   const join = (base, name) => (/[\\/]$/.test(base) ? base + name : `${base}\\${name}`);
   const norm = (p) => lower(p).replace(/[\\/]+$/, "");
-  const isUnder = (path, root) => {
-    const p = norm(path);
-    const r = norm(root);
-    return p === r || p.startsWith(`${r}\\`) || (/^[a-z]:$/.test(r) && p.startsWith(`${r}\\`));
-  };
   const segsOf = (p) => lower(p).replace(/^[a-z]:/, "").split(/[\\/]/).filter(Boolean);
   const driveOf = (p) => (String(p).match(/^[A-Za-z]:/) || [""])[0].toUpperCase();
 
@@ -261,6 +230,7 @@
     if (f.kind === "UnusedApp" && f.owner) return f.owner;
     if (f.kind === "Cache") {
       const what = CACHE_WORDS[f.category] || "cache";
+      if (f.owner && lower(f.owner).endsWith(lower(what))) return f.owner; // "npm-cache", not "npm-cache cache"
       return f.owner ? `${f.owner} ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
     }
     return leaf(f.path);
@@ -412,27 +382,18 @@
     return { name: node && parents.get(node) == null ? leaf(path) || path : node ? node.n : leaf(path), note: null };
   }
 
-  // ---------- Findings in scope ----------
+  // ---------- What was found ----------
 
   function liveFindings() {
     const r = state.last && state.last.report;
     return r ? r.findings.filter((f) => !f.gone) : [];
   }
-  function scopedFindings() {
-    const all = liveFindings();
-    if (state.scope === "all" || !state.last) return all;
-    return all.filter((f) => isUnder(f.path, state.last.target));
-  }
   const removable = (f) => f.action !== "Uninstall";
   const cleanableBytes = (list) => list.filter((f) => !heldEntryFor(f.path)).reduce((a, f) => a + f.size_bytes, 0);
 
-  function findingsUnder(path) {
-    return scopedFindings().filter((f) => !heldEntryFor(f.path) && isUnder(f.path, path));
-  }
-
   // ---------- Navigation ----------
 
-  // Screens added by tools.js: { render, enter, leave }.
+  // Screens added by storage.js and tools.js: { render, enter, leave }.
   const extraViews = {};
   function show(view) {
     if (state.view !== view && extraViews[state.view] && extraViews[state.view].leave) extraViews[state.view].leave();
@@ -451,37 +412,19 @@
   function render() {
     renderRail();
     if (state.view === "overview") renderOverview();
-    if (state.view === "space") renderSpace();
-    if (state.view === "cleanup") renderCleanup();
     if (state.view === "holding") renderHeld();
     if (extraViews[state.view] && extraViews[state.view].render) extraViews[state.view].render();
   }
 
   function renderRail() {
     const s = state.last && state.last.space;
-    $("nav-space").textContent = !s ? "" : s.isDriveRoot && s.driveTotal ? bytes(s.driveTotal - s.driveFree) : bytes(s.tree.s);
-    const c = cleanableBytes(scopedFindings());
-    $("nav-cleanup").textContent = state.last && state.last.report ? bytes(c) : "";
+    $("nav-storage").textContent = !s ? "" : s.isDriveRoot && s.driveTotal ? bytes(s.driveTotal - s.driveFree) : bytes(s.tree.s);
     $("nav-holding").textContent = state.held.items.length ? count(state.held.items.length) : "";
     const rights = $("rights");
     const elevated = state.info && state.info.elevated;
     rights.textContent = elevated ? "Running as administrator" : "Standard rights";
     rights.classList.toggle("on", Boolean(elevated));
   }
-
-  // ---------- Info card ----------
-
-  function renderInfo() {
-    const closed = state.prefs.infoClosed;
-    $("info").classList.toggle("closed", closed);
-    $("info-toggle").textContent = closed ? "How it works" : "Hide";
-    $("info-toggle").setAttribute("aria-expanded", String(!closed));
-  }
-  $("info-toggle").addEventListener("click", () => {
-    state.prefs.infoClosed = !state.prefs.infoClosed;
-    renderInfo();
-    savePrefs();
-  });
 
   // ---------- Target picker ----------
 
@@ -495,30 +438,27 @@
 
   function renderTargets() {
     const t = currentTarget();
-    const cards = state.drives.map((d) => {
+    const folder = state.prefs.target === "folder" && state.prefs.folder;
+    const pick = (root) => { state.prefs.target = root; savePrefs(); renderTargets(); const on = $("targets").querySelector("input:checked"); if (on) on.focus(); };
+    const rows = state.drives.map((d) => {
       const used = d.total - d.free;
-      const on = t && t.path === d.root && state.prefs.target !== "folder";
-      return h("button", {
-        class: "target", role: "radio", "aria-checked": String(Boolean(on)),
-        onclick: () => { state.prefs.target = d.root; savePrefs(); renderTargets(); },
-      },
-      h("span", { class: "target-top" },
-        h("span", { class: "target-name" }, d.label || (d.removable ? "USB drive" : "Local Disk")),
-        h("span", { class: "target-letter" }, driveOf(d.root))),
-      h("span", { class: "target-bar", "aria-hidden": "true" },
-        h("span", { class: d.free / d.total < 0.15 ? "tight" : "", style: `width:${pct(used, d.total).toFixed(1)}%` })),
-      h("span", { class: "target-meta" }, `${bytes(d.free)} free of ${bytes(d.total)}`));
+      return h("li", {}, h("label", { class: "line line-drive" },
+        h("input", { type: "radio", name: "target", checked: Boolean(!folder && t && t.path === d.root), onchange: () => pick(d.root) }),
+        h("span", { class: "cut" }, driveLabel(d)),
+        h("span", { class: `meter${d.free / d.total < 0.15 ? " tight" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${pct(used, d.total).toFixed(1)}%` })),
+        h("span", { class: "num" }, `${bytes(d.free)} free of ${bytes(d.total)}`)));
     });
-    const folderOn = state.prefs.target === "folder" && state.prefs.folder;
-    cards.push(h("button", {
-      class: "target target-folder", role: "radio", "aria-checked": String(Boolean(folderOn)),
-      onclick: chooseFolder,
-    },
-    h("span", { class: "target-name" }, folderOn ? state.prefs.folder : "Choose a folder…"),
-    h("span", { class: "target-meta" }, folderOn ? "Click to choose another" : "Size just one folder, like Downloads")));
-    $("targets").replaceChildren(...cards);
+    if (state.prefs.folder) {
+      rows.push(h("li", {}, h("label", { class: "line line-drive" },
+        h("input", { type: "radio", name: "target", checked: Boolean(folder), onchange: () => pick("folder") }),
+        h("span", { class: "cut" }, leaf(state.prefs.folder)),
+        h("span", { class: "cut muted" }, state.prefs.folder),
+        h("span", { class: "num" }, "Just this folder"))));
+    }
+    $("targets").replaceChildren(...rows);
     $("rights-note").hidden = Boolean(state.info && state.info.elevated);
   }
+  $("folder-btn").addEventListener("click", chooseFolder);
 
   async function chooseFolder() {
     try {
@@ -610,10 +550,7 @@
     // Save the raw result before indexing adds anything to it.
     call("save_state", { key: "last-scan", value: state.last }).catch(() => {});
     indexTree(state.last.space);
-    state.spaceStack = [state.last.space.tree];
     state.selected.clear();
-    state.open.clear();
-    state.scope = "target";
     addHistory();
     setTimeout(() => { $("progress").hidden = true; }, 1600);
     logEvent(`scan finished: ${state.last.space.tree.f} files, ${state.last.report ? state.last.report.findings.length : 0} findings in ${Math.round((Date.now() - started) / 1000)} s`);
@@ -628,7 +565,7 @@
       target: state.last.target,
       size: s.tree.s,
       free: s.driveFree,
-      cleanable: state.last.report ? cleanableBytes(scopedFindings()) : null,
+      cleanable: state.last.report ? cleanableBytes(liveFindings()) : null,
     });
     state.history = state.history.slice(0, 12);
     call("save_state", { key: "history", value: state.history }).catch(() => {});
@@ -640,41 +577,37 @@
   // ---------- Overview ----------
 
   function renderOverview() {
-    renderInfo();
     renderTargets();
     const last = state.last;
-    $("last-scan").textContent = last ? `Last scan: ${last.label}, ${age(last.scannedAt)}` : "Scanning only reads. Nothing changes until you choose.";
+    $("last-scan").textContent = last ? `Last scan: ${last.label}, ${age(last.scannedAt)}.` : "Pick what to scan. Scanning only reads; nothing changes until you choose.";
     $("results").hidden = !last;
     if (!last) return;
     const s = last.space;
 
     // Where the space goes
     const isDrive = s.isDriveRoot && s.driveTotal;
-    const segs = GROUPS.map((g) => [g, s.totals[g.key] || 0]).filter(([, b]) => b > 0);
+    const used = isDrive ? s.driveTotal - s.driveFree : s.tree.s;
+    const segs = GROUPS.map((g) => [g, s.totals[g.key] || 0]).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]);
     $("usage-title").textContent = isDrive
-      ? `${last.label}: ${bytes(s.driveTotal - s.driveFree)} used of ${bytes(s.driveTotal)}`
+      ? `${last.label}: ${bytes(used)} used of ${bytes(s.driveTotal)}`
       : `${last.label}: ${bytes(s.tree.s)} in ${plural(s.tree.f, "file")}`;
     $("usage-free").textContent = isDrive ? `${bytes(s.driveFree)} free` : "";
-    const bar = $("usage-bar");
-    // When the folders add up to more than Windows says is used, scale the parts
-    // down so the bar still matches used and free space.
-    const counted = segs.reduce((a, [, b]) => a + b, 0);
-    const scale = isDrive && s.overcount > 0 && counted > 0 ? (s.driveTotal - s.driveFree) / counted : 1;
-    bar.replaceChildren(...segs.map(([g, b]) =>
-      h("span", { class: g.key === "hidden" ? "hidden-seg" : "", style: `--seg:${g.color};flex:${b * scale} 1 0`, title: `${g.name}: ${bytes(b)}` })));
-    if (isDrive && s.driveFree > 0) bar.append(h("span", { class: "free", style: `flex:${s.driveFree} 1 0`, title: `Free: ${bytes(s.driveFree)}` }));
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", segs.map(([g, b]) => `${g.name} ${bytes(b)}`).join(", "));
-    $("usage-legend").replaceChildren(...segs.map(([g, b]) =>
-      h("li", {}, h("span", { class: `swatch${g.key === "hidden" ? " hidden-seg" : ""}`, style: `--seg:${g.color}` }), g.name, h("b", {}, bytes(b)))));
+    // When the folders add up to more than Windows says is used, scale the
+    // parts down so they still add up to the whole.
+    const whole = Math.max(used, segs.reduce((a, [, b]) => a + b, 0));
+    $("usage-list").replaceChildren(...segs.map(([g, b]) => h("li", { class: "line line-part" },
+      h("span", {}, g.name),
+      h("span", { class: `meter${g.key === "hidden" ? " hatch" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${Math.max(0.4, pct(b, whole)).toFixed(1)}%` })),
+      h("span", { class: "size" }, bytes(b)),
+      h("span", { class: "size muted" }, `${pct(b, whole) < 1 ? "<1" : Math.round(pct(b, whole))}%`))));
     const notes = [];
     if (s.totals.hidden > 0) {
       notes.push(state.info && state.info.elevated
         ? `${bytes(s.totals.hidden)} is space Windows keeps for itself, like the file system’s own records and reserved storage.`
-        : `${bytes(s.totals.hidden)} is in folders that open only for administrators, like restore points, plus the file system’s own records. Restart as administrator to look inside more of them.`);
+        : `${bytes(s.totals.hidden)} is in folders that open only for administrators, plus the file system’s own records.`);
     }
     if (s.overcount > 0) {
-      notes.push(`The folders add up to ${bytes(s.overcount)} more than Windows says is used. Compressed files, and files Windows keeps under two names (mostly in the Windows folder), are counted at full size each time.`);
+      notes.push(`The folders add up to ${bytes(s.overcount)} more than Windows says is used: compressed files, and files Windows keeps under two names, count at full size each time.`);
     }
     if (s.cancelled) notes.push("You stopped this scan early, so the totals are only what was counted by then.");
     const kept = last.report && last.report.protected_left_out;
@@ -683,47 +616,32 @@
     $("usage-note").hidden = !notes.length;
 
     // What can go
-    const list = scopedFindings().filter((f) => !heldEntryFor(f.path));
+    const list = liveFindings().filter((f) => !heldEntryFor(f.path));
     const cleanList = $("clean-list");
+    $("to-cleanup").hidden = !list.length;
     if (!last.report) {
-      $("clean-title").textContent = "Clean-up check was off for this scan";
-      cleanList.replaceChildren(h("li", {}, h("p", { class: "none" }, "Turn on “Also look for things to clean up” in Scan settings and scan again.")));
-      $("to-cleanup").hidden = true;
+      $("clean-title").textContent = "What can be removed";
+      cleanList.replaceChildren(h("li", { class: "line muted" }, "This scan didn’t look for it. Turn that on in Scan settings and scan again."));
+    } else if (!list.length) {
+      $("clean-title").textContent = "Nothing to remove";
+      cleanList.replaceChildren(h("li", { class: "line muted" }, "Begone found no leftovers, caches or unused apps worth your time."));
     } else {
-      const sum = cleanableBytes(list);
-      $("clean-title").textContent = list.length ? `${bytes(sum)} you could clean up` : "Nothing to clean up here";
-      $("to-cleanup").hidden = !list.length;
+      $("clean-title").textContent = `${bytes(cleanableBytes(list))} can be removed`;
       cleanList.replaceChildren(...CATS.map((c) => {
         const items = list.filter((f) => catOf(f) === c.key);
-        if (!items.length) return null;
-        return h("li", {}, h("button", { onclick: () => goToCategory(c.key) },
-          h("span", { class: "swatch", style: `--seg:${c.color}` }),
-          h("span", { class: "name" }, `${c.name} `, h("span", { class: "fine" }, plural(items.length, "item"))),
-          h("span", { class: "size" }, bytes(items.reduce((a, f) => a + f.size_bytes, 0)))));
+        return items.length ? h("li", {}, h("button", { class: "line line-cat", type: "button", title: c.note, onclick: () => B.storage.showKind(c.key) },
+          h("span", {}, c.name),
+          h("span", { class: "size muted" }, plural(items.length, "item")),
+          h("span", { class: "size" }, bytes(items.reduce((a, f) => a + f.size_bytes, 0))))) : null;
       }).filter(Boolean));
-      if (!list.length) {
-        cleanList.replaceChildren(h("li", {}, h("p", { class: "none" },
-          liveFindings().length && state.scope === "target"
-            ? `Nothing inside ${last.label}. Begone found ${plural(liveFindings().length, "thing")} elsewhere on this PC.`
-            : "Begone didn’t find leftovers, caches or unused apps worth your time.")));
-        if (liveFindings().length && state.scope === "target") {
-          $("to-cleanup").hidden = false;
-          $("to-cleanup").textContent = "See what’s elsewhere";
-          $("to-cleanup").onclick = () => { state.scope = "all"; show("cleanup"); };
-        }
-      } else {
-        $("to-cleanup").textContent = "Review and clean up";
-        $("to-cleanup").onclick = () => show("cleanup");
-      }
     }
 
     // Where the space sits
     $("big-list").replaceChildren(...biggest(s.tree, 6).map((n) => {
       const p = pathOf(n);
-      const d = describe(p, n);
-      return h("li", {}, h("button", { onclick: () => openInSpace(n), title: p },
-        h("span", { class: "swatch", style: `--seg:${GROUP[groupOfNode.get(n) || "other"].color}` }),
-        h("span", { class: "name" }, d.name, " ", h("span", { class: "fine" }, where(`${p}\\x`) || p)),
+      return h("li", {}, h("button", { class: "line line-big", type: "button", onclick: () => B.storage.showNode(n), title: p },
+        h("span", { class: "name" }, window.BegoneTypes.fileTile({ name: n.n, path: p, dir: true }), h("span", {}, describe(p, n).name)),
+        h("span", { class: "cut muted" }, where(p) || p),
         h("span", { class: "size" }, bytes(n.s))));
     }));
 
@@ -731,7 +649,6 @@
     const r = last.report;
     const facts = [`Scanned ${date(last.scannedAt)}. Added up ${plural(s.tree.f, "file")} in ${(s.elapsedMs / 1000).toFixed(1)} seconds.`];
     if (r) facts.push(`Matched ${plural(r.folders_examined, "app folder")} against ${plural(r.apps_found, "installed app")}, with last-used dates for ${count(r.apps_with_usage)} of them.`);
-    facts.push("Nothing on your PC was changed.");
     $("scan-facts").textContent = facts.join(" ");
     $("scan-notes").replaceChildren(...((r && r.notes) || []).map((x) => h("li", {}, x)));
 
@@ -741,8 +658,8 @@
     $("history").replaceChildren(...rows.map((x) => h("tr", {},
       h("td", {}, date(x.at)),
       h("td", {}, `${x.label}, ${bytes(x.size)}`),
-      h("td", {}, x.free != null ? bytes(x.free) : "–"),
-      h("td", {}, x.cleanable != null ? bytes(x.cleanable) : "–"))));
+      h("td", {}, x.free != null ? bytes(x.free) : ""),
+      h("td", {}, x.cleanable != null ? bytes(x.cleanable) : ""))));
   }
 
   // Folders where the space actually sits: big, and not mostly one child.
@@ -762,489 +679,8 @@
     return out.sort((a, b) => b.s - a.s).slice(0, n);
   }
 
-  function goToCategory(key) {
-    state.collapsed.delete(key);
-    show("cleanup");
-    const el = $(`cat-${key}`);
-    if (el) el.scrollIntoView({ block: "start" });
-  }
-
-  $("to-space").addEventListener("click", () => {
-    if (state.last) state.spaceStack = [state.last.space.tree];
-    show("space");
-  });
-
-  // ---------- Space ----------
-
-  function openInSpace(node) {
-    const stack = [];
-    let n = node;
-    while (n) { stack.unshift(n); n = parents.get(n); }
-    state.spaceStack = stack;
-    show("space");
-  }
-
-  function renderSpace() {
-    const list = $("space-list");
-    const empty = $("space-empty");
-    if (!state.last) {
-      list.replaceChildren();
-      $("space-bar").replaceChildren();
-      $("crumbs").replaceChildren();
-      $("space-title").textContent = "Space";
-      $("space-total").textContent = "";
-      $("space-note").textContent = "";
-      empty.hidden = false;
-      empty.replaceChildren(
-        h("p", { class: "empty-title" }, "Scan a drive to see where its space goes."),
-        h("p", {}, "Every folder is added up, biggest first, so you can open the ones that matter."),
-        h("button", { class: "btn btn-primary", onclick: () => { show("overview"); runScan(); } }, "Scan"));
-      return;
-    }
-    empty.hidden = true;
-    const s = state.last.space;
-    if (!state.spaceStack.length) state.spaceStack = [s.tree];
-    const node = state.spaceStack[state.spaceStack.length - 1];
-    const path = pathOf(node);
-    const atRoot = state.spaceStack.length === 1;
-    const d = atRoot ? { name: state.last.label, note: null } : describe(path, node);
-
-    $("crumbs").replaceChildren(...state.spaceStack.flatMap((n, i) => {
-      const last = i === state.spaceStack.length - 1;
-      const label = n.label || (i === 0 ? state.last.label : describe(pathOf(n), n).name);
-      const el = last
-        ? h("span", { "aria-current": "page" }, label)
-        : h("button", { onclick: () => { state.spaceStack = state.spaceStack.slice(0, i + 1); renderSpace(); } }, label);
-      return i ? [h("span", { "aria-hidden": "true" }, "›"), el] : [el];
-    }));
-    $("space-title").textContent = node.label ? `${node.label} in ${d.name}` : d.name;
-    $("space-total").textContent = atRoot && s.isDriveRoot && s.driveTotal
-      ? `${bytes(s.driveTotal - s.driveFree)} used, ${bytes(s.driveFree)} free`
-      : `${bytes(node.s)} in ${plural(node.f, "file")}`;
-    $("space-note").textContent = node.small === "files"
-      ? `Files directly in ${path} that are too small to list on the overview. Together they take ${bytes(node.s)}.`
-      : node.small === "folders"
-        ? `Folders in ${path} that are too small to list on the overview. Open one to see inside it.`
-        : d.note || (atRoot ? "Biggest first. Open a folder to see what’s inside it." : path);
-
-    // Rows: listed items, then the summed rest, then what couldn't be read.
-    const rows = [];
-    for (const c of node.k || []) {
-      if (c.x) continue;
-      rows.push({ node: c, size: c.s, path: join(path, c.n), group: groupOfNode.get(c) });
-    }
-    const g = groupOfNode.get(node) || "other";
-    if (node.l) rows.push({ pseudo: true, name: `${plural(node.lc, "small file")}`, note: "Too small to list on their own next to the big items here. Open to see every one.", size: node.l, group: g, open: () => openSmall(node, "files") });
-    if (node.r) rows.push({ pseudo: true, name: `${plural(node.rc, "smaller folder")}`, note: "Too small to list on their own next to the big items here. Open to see every one.", size: node.r, group: g, open: () => openSmall(node, "folders") });
-    if (atRoot && s.totals.hidden > 0) {
-      rows.push({
-        pseudo: true, name: "Couldn’t look inside", group: "hidden", size: s.totals.hidden,
-        note: state.info && state.info.elevated
-          ? "Space Windows keeps for itself, like the file system’s own records."
-          : "Folders that open only for administrators, plus the file system’s own records.",
-      });
-    }
-    rows.sort((a, b) => b.size - a.size);
-    const locked = (node.k || []).filter((c) => c.x);
-    const base = atRoot && s.isDriveRoot && s.driveTotal ? s.driveTotal - s.driveFree : node.s;
-
-    $("space-bar").replaceChildren(...rows.filter((r) => r.size > base / 400).map((r) =>
-      h("span", { class: r.group === "hidden" ? "hidden-seg" : "", style: `--seg:${GROUP[r.group || "other"].color};flex:${r.size} 1 0`, title: `${r.pseudo ? r.name : describe(r.path, r.node).name}: ${bytes(r.size)}` })));
-
-    list.replaceChildren(...rows.map((r) => spaceRow(r, base)),
-      ...locked.map((c) => spaceRow({ node: c, size: 0, path: join(path, c.n), group: groupOfNode.get(c), locked: true }, base)));
-    if (!rows.length && !locked.length) {
-      list.replaceChildren(h("li", {}, h("p", { class: "fine" }, "This folder is empty.")));
-    }
-  }
-
-  // Everything in a folder, small items included, read when first opened.
-  async function listFolder(node) {
-    if (node.all) return node.all;
-    const path = pathOf(node);
-    const fresh = await call("space_folder", { path });
-    for (const c of fresh.k || []) {
-      parents.set(c, node);
-      groupOfNode.set(c, classify(segsOf(join(path, c.n))) || groupOfNode.get(node) || "other");
-    }
-    node.all = fresh;
-    return fresh;
-  }
-
-  // A folder the overview listed by size only: list it now, then open it.
-  async function openLazy(n) {
-    $("space-note").textContent = `Opening ${n.n}…`;
-    try {
-      const fresh = await listFolder(n);
-      n.k = fresh.k; n.l = fresh.l; n.lc = fresh.lc; n.r = fresh.r; n.rc = fresh.rc;
-      state.spaceStack.push(n);
-      renderSpace();
-      $("main").scrollTop = 0;
-    } catch (e) { toast(e.message || String(e)); renderSpace(); }
-  }
-
-  // The summed "small files" or "smaller folders" row of a folder, one by one.
-  async function openSmall(node, which) {
-    $("space-note").textContent = "Listing them…";
-    try {
-      const fresh = await listFolder(node);
-      const listed = new Set((node.k || []).map((c) => c.n));
-      const kids = (fresh.k || []).filter((c) => !listed.has(c.n) && (which === "files" ? c.file : !c.file));
-      const view = {
-        n: node.n, s: kids.reduce((a, c) => a + c.s, 0), f: kids.reduce((a, c) => a + c.f, 0),
-        k: kids, label: which === "files" ? "Small files" : "Smaller folders", small: which,
-      };
-      parents.set(view, parents.get(node));
-      groupOfNode.set(view, groupOfNode.get(node));
-      for (const c of kids) parents.set(c, view);
-      state.spaceStack.push(view);
-      renderSpace();
-      $("main").scrollTop = 0;
-    } catch (e) { toast(e.message || String(e)); renderSpace(); }
-  }
-
-  function spaceRow(r, base) {
-    const color = GROUP[r.group || "other"].color;
-    if (r.pseudo) {
-      const go = r.open ? () => r.open() : null;
-      return h("li", {
-        class: `space-row dim${go ? " can-open" : ""}`, style: `--seg:${color}`,
-        tabindex: go ? "0" : null, role: go ? "button" : null,
-        "aria-label": go ? `Open ${r.name}, ${bytes(r.size)}` : null,
-        onclick: go,
-        onkeydown: go ? (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } } : null,
-      },
-        h("span", { class: `swatch${r.group === "hidden" ? " hidden-seg" : ""}` }),
-        h("span", { class: "label" }, h("span", { class: "title" }, h("b", {}, r.name)), h("span", { class: "note" }, r.note)),
-        h("span", { class: "meter" }, h("span", { style: `width:${Math.max(0.5, pct(r.size, base)).toFixed(2)}%` })),
-        h("span", { class: "size" }, bytes(r.size)),
-        h("span", { class: "pct" }, `${pct(r.size, base).toFixed(1)}%`),
-        h("span"));
-    }
-    const n = r.node;
-    const d = describe(r.path, n);
-    const listedInside = !n.file && n.k && n.k.length;
-    const canOpen = listedInside || (!n.file && !n.x && !r.locked && n.f > 0);
-    const clean = r.locked ? [] : findingsUnder(r.path);
-    const cleanSum = clean.reduce((a, f) => a + f.size_bytes, 0);
-    const open = () => {
-      if (!canOpen) return;
-      if (!listedInside) { openLazy(n); return; }
-      state.spaceStack.push(n); renderSpace(); $("main").scrollTop = 0;
-    };
-    return h("li", {
-      class: `space-row${canOpen ? " can-open" : ""}`, style: `--seg:${color}`,
-      tabindex: canOpen ? "0" : null, role: canOpen ? "button" : null,
-      "aria-label": canOpen ? `Open ${d.name}, ${bytes(n.s)}` : null,
-      onclick: open,
-      onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } },
-    },
-    h("span", { class: "swatch" }),
-    h("span", { class: "label" },
-      h("span", { class: "title" },
-        h("b", { title: r.path }, d.name),
-        r.locked ? h("span", { class: "chip lock" }, "Needs administrator rights") : null,
-        cleanSum > 0 ? h("button", {
-          class: "chip", title: "See what can be cleaned up here",
-          onclick: (e) => { e.stopPropagation(); state.query = r.path; $("search").value = r.path; show("cleanup"); },
-        }, `${bytes(cleanSum)} to clean up`) : null),
-      d.name !== n.n ? h("span", { class: "real" }, n.file ? n.n : r.path) : n.file ? null : h("span", { class: "real" }, plural(n.f, "file")),
-      d.note ? h("span", { class: "note" }, d.note) : null),
-    h("span", { class: "meter" }, h("span", { style: `width:${r.locked ? 0 : Math.max(0.5, pct(n.s, base)).toFixed(2)}%` })),
-    h("span", { class: "size" }, r.locked ? "–" : bytes(n.s)),
-    h("span", { class: "pct" }, r.locked ? "" : `${pct(n.s, base).toFixed(1)}%`),
-    h("button", {
-      class: "icon-btn", title: n.file ? "Show in File Explorer" : "Open in File Explorer",
-      "aria-label": `Open ${d.name} in File Explorer`,
-      onclick: (e) => { e.stopPropagation(); openExplorer(r.path); },
-    }, icon(ICON_FOLDER)));
-  }
-
-  // ---------- Clean up ----------
-
-  function visible() {
-    const q = state.query.trim().toLowerCase();
-    let list = scopedFindings().filter((f) =>
-      !q || nameOf(f).toLowerCase().includes(q) || lower(f.path).includes(q));
-    const key = {
-      size: (f) => -f.size_bytes,
-      sure: (f) => -f.confidence,
-      old: (f) => (f.last_used || f.last_modified || nowSecs()),
-      name: null,
-    }[state.sort];
-    list = list.slice().sort(key ? (a, b) => key(a) - key(b) : (a, b) => nameOf(a).localeCompare(nameOf(b)));
-    return list;
-  }
-
-
-  // ---------- Windows' own clean-up (Disk Cleanup and Storage Sense) ----------
-
-  const wc = { list: null, loading: false, picked: new Set(), busy: false, store: null, storeBusy: false, last: null };
-
-  async function loadWinCleanup() {
-    if (wc.loading) return;
-    wc.loading = true;
-    renderWinCleanup();
-    try {
-      const first = !wc.list;
-      wc.list = await call("wincleanup_list");
-      // Start with the two Windows itself treats as safe to clear.
-      if (first) for (const c of wc.list) if ((c.id === "temp" || c.id === "thumbs") && c.bytes) wc.picked.add(c.id);
-      logEvent(`wincleanup listed ${wc.list.length}: ${wc.list.map((c) => `${c.id}=${c.bytes == null ? "?" : bytes(c.bytes)}`).join(" ")}`);
-    } catch (e) {
-      wc.list = [];
-      wc.error = e.message;
-    }
-    wc.loading = false;
-    renderWinCleanup();
-  }
-
-  const wcSize = (c) => {
-    if (c.id === "updatecleanup" && wc.store) return wc.store.backups != null || wc.store.cache != null ? (wc.store.backups || 0) + (wc.store.cache || 0) : null;
-    return c.bytes;
-  };
-
-  function renderWinCleanup() {
-    const box = $("wincleanup");
-    if (!box) return;
-    const head = h("div", { class: "panel-head" },
-      h("div", {},
-        h("h2", { id: "wc-title" }, "Windows’ own clean-up"),
-        h("p", { class: "muted" }, "The same things Disk Cleanup and Storage Sense offer. These are deleted for good, as Windows does it, not moved to the holding area.")),
-      h("button", { class: "btn btn-quiet", disabled: wc.loading || wc.busy, onclick: loadWinCleanup }, wc.loading ? "Measuring…" : "Measure again"));
-    if (!wc.list) { box.replaceChildren(head); return; }
-    if (!wc.list.length) {
-      box.replaceChildren(head, h("p", { class: "muted" }, wc.error ? `Couldn’t read what Windows offers: ${wc.error}` : "Windows offers nothing to clean on this PC."));
-      return;
-    }
-    const elevated = Boolean(state.info && state.info.elevated);
-    const shown = wc.list.filter((c) => !(c.bytes === 0 && !c.unmeasured && c.id !== "recycle"));
-    const empty = wc.list.length - shown.length;
-    const rows = shown.map((c) => {
-      const size = wcSize(c);
-      const sizeText = size != null ? bytes(size) : c.id === "updatecleanup" ? "" : "Windows works it out";
-      const storeBtn = c.id === "updatecleanup"
-        ? h("button", { class: "link", disabled: wc.storeBusy, onclick: checkStore }, wc.storeBusy ? "Checking, about a minute…" : wc.store ? "Check again" : "Check size")
-        : null;
-      return h("label", { class: "wc-row" },
-        h("input", { type: "checkbox", checked: wc.picked.has(c.id), disabled: wc.busy || (c.bytes === 0 && !c.unmeasured), onchange: (e) => { if (e.target.checked) wc.picked.add(c.id); else wc.picked.delete(c.id); renderWinCleanup(); } }),
-        h("span", { class: "wc-main" },
-          h("span", { class: "wc-name" }, c.name,
-            c.admin && !elevated ? h("span", { class: "chip lock", title: "Windows asks for administrator rights before this is cleaned" }, "Needs administrator") : null),
-          h("span", { class: "wc-note" }, c.note),
-          c.cost ? h("span", { class: "wc-cost" }, c.cost) : null,
-          c.id === "updatecleanup" && wc.store ? h("span", { class: "wc-note" }, storeLine(wc.store)) : null),
-        h("span", { class: "wc-size" }, sizeText, storeBtn));
-    });
-    const picked = shown.filter((c) => wc.picked.has(c.id));
-    const known = picked.reduce((a, c) => a + (wcSize(c) || 0), 0);
-    const anyUnknown = picked.some((c) => wcSize(c) == null);
-    const needAdmin = picked.some((c) => c.admin) && !elevated;
-    const foot = h("div", { class: "wc-foot" },
-      h("p", {}, !picked.length ? "Pick what to clean."
-        : `${plural(picked.length, "item")} picked, ${anyUnknown ? "at least " : ""}${bytes(known)}.${needAdmin ? " Windows will ask for administrator rights." : ""}`),
-      h("button", { class: "btn btn-danger", disabled: !picked.length || wc.busy, onclick: runWinCleanup }, wc.busy ? "Cleaning…" : "Delete for good"));
-    box.replaceChildren(head, h("div", { class: "wc-list" }, rows),
-      empty ? h("p", { class: "muted small" }, `${plural(empty, "other item")} Windows lists ${empty === 1 ? "is" : "are"} already empty.`) : null,
-      wc.last ? h("p", { class: "wc-result" }, wc.last) : null,
-      foot);
-  }
-
-  function storeLine(s) {
-    if (s.actualSize == null) return "Windows didn’t report the size. Administrator rights are needed to check it.";
-    const parts = [`The folder holds ${bytes(s.actualSize)}, of which ${bytes(s.sharedWithWindows || 0)} is Windows itself.`];
-    parts.push(s.recommended ? `About ${bytes((s.backups || 0) + (s.cache || 0))} is old copies and cache that can go.` : "Windows says a clean-up isn’t needed now.");
-    return parts.join(" ");
-  }
-
-  async function checkStore(e) {
-    e.preventDefault();
-    wc.storeBusy = true;
-    renderWinCleanup();
-    try {
-      wc.store = await call("component_store_check");
-      logEvent(`wincleanup component store ${wc.store.actualSize == null ? "unknown" : bytes(wc.store.actualSize)}`);
-    } catch (err) { toast(err.message); }
-    wc.storeBusy = false;
-    renderWinCleanup();
-  }
-
-  async function runWinCleanup() {
-    const picked = wc.list.filter((c) => wc.picked.has(c.id));
-    const costs = picked.filter((c) => c.cost).map((c) => `${c.name}: ${c.cost}`);
-    const ok = await confirmBox({
-      title: `Delete ${plural(picked.length, "item")} for good?`,
-      body: [
-        `${picked.map((c) => c.name).join(", ")}.`,
-        "These don’t go to the holding area, so Undo can’t bring them back. Files an app has open are left.",
-        ...costs,
-        picked.some((c) => c.id === "windowsold" || c.id === "updatecleanup") ? "Windows can take several minutes for these." : null,
-      ],
-      ok: "Delete for good",
-      danger: true,
-    });
-    if (!ok) return;
-    const before = picked.reduce((a, c) => a + (wcSize(c) || 0), 0);
-    wc.busy = true;
-    wc.last = null;
-    renderWinCleanup();
-    try {
-      const out = await call("wincleanup_run", { ids: picked.map((c) => c.id) });
-      const prev = new Map(wc.list.map((c) => [c.id, wcSize(c)]));
-      wc.busy = false;
-      await loadWinCleanup();
-      let freed = 0;
-      for (const c of wc.list) if (out.done.includes(c.id) && prev.get(c.id) != null && c.bytes != null) freed += Math.max(0, prev.get(c.id) - c.bytes);
-      for (const id of out.done) wc.picked.delete(id);
-      const missed = picked.filter((c) => !out.done.includes(c.id)).map((c) => c.name);
-      wc.last = [
-        out.done.length ? `Cleaned ${plural(out.done.length, "item")}, about ${bytes(freed)} freed of the ${bytes(before)} measured.` : "Nothing was cleaned.",
-        missed.length ? `Not cleaned: ${missed.join(", ")}.` : null,
-        ...out.notes,
-      ].filter(Boolean).join(" ");
-      logEvent(`wincleanup ran ${out.done.join(",")} freed ${bytes(freed)}`);
-    } catch (e) {
-      wc.busy = false;
-      wc.last = e.message;
-    }
-    renderWinCleanup();
-  }
-
-  function renderCleanup() {
-    if (!wc.list && !wc.loading) loadWinCleanup(); else renderWinCleanup();
-    const groups = $("groups");
-    const empty = $("cleanup-empty");
-    const report = state.last && state.last.report;
-    const scopeBtn = $("scope-btn");
-    if (!report) {
-      groups.replaceChildren();
-      $("selbar").hidden = true;
-      $("cleanup-tools").hidden = true;
-      empty.hidden = false;
-      empty.replaceChildren(
-        h("p", { class: "empty-title" }, state.last ? "The clean-up check was off for the last scan." : "No scan yet."),
-        h("p", {}, "Begone looks for leftovers from removed apps, caches, logs, temporary files and apps you no longer open, each with its reason."),
-        h("button", { class: "btn btn-primary", onclick: () => { $("opt-findings").checked = true; show("overview"); runScan(); } }, "Scan"));
-      return;
-    }
-    $("cleanup-tools").hidden = false;
-    const all = liveFindings();
-    const inTarget = all.filter((f) => isUnder(f.path, state.last.target));
-    scopeBtn.hidden = inTarget.length === all.length;
-    scopeBtn.textContent = state.scope === "all"
-      ? `Show only ${state.last.label}`
-      : `Show all ${plural(all.length, "finding")} on this PC`;
-
-    const list = visible();
-    if (!list.length) {
-      groups.replaceChildren();
-      empty.hidden = false;
-      empty.replaceChildren(
-        h("p", { class: "empty-title" }, state.query ? "Nothing matches that filter." : `Nothing to clean up in ${state.last.label}.`),
-        h("p", {}, state.query ? "Try another name or folder." : "That’s a good sign."),
-        state.query ? h("button", { class: "btn", onclick: () => { state.query = ""; $("search").value = ""; renderCleanup(); } }, "Clear the filter") : null);
-      renderSelbar();
-      return;
-    }
-    empty.hidden = true;
-    groups.replaceChildren(...CATS.map((c) => {
-      const items = list.filter((f) => catOf(f) === c.key);
-      return items.length ? categoryBox(c, items) : null;
-    }).filter(Boolean));
-    renderSelbar();
-  }
-
-  function categoryBox(c, items) {
-    const live = items.filter((f) => !heldEntryFor(f.path));
-    const pickable = live.filter(removable);
-    const size = live.reduce((a, f) => a + f.size_bytes, 0);
-    const picked = pickable.filter((f) => state.selected.has(f.path)).length;
-    const collapsed = state.collapsed.has(c.key);
-    const all = h("input", {
-      type: "checkbox", "aria-label": `Select all ${c.name}`,
-      disabled: !pickable.length, checked: picked > 0 && picked === pickable.length,
-      onchange: (e) => {
-        for (const f of pickable) { if (e.target.checked) state.selected.add(f.path); else state.selected.delete(f.path); }
-        renderCleanup();
-      },
-    });
-    all.indeterminate = picked > 0 && picked < pickable.length;
-    const safe = pickable.filter((f) => f.action === "Quarantine");
-    return h("section", { class: `group${collapsed ? " collapsed" : ""}`, id: `cat-${c.key}`, style: `--kind:${c.color}` },
-      h("div", { class: "group-head" },
-        all,
-        h("span", { class: "dot", "aria-hidden": "true" }),
-        h("div", { class: "group-title" },
-          h("button", {
-            "aria-expanded": String(!collapsed),
-            onclick: () => { if (collapsed) state.collapsed.delete(c.key); else state.collapsed.add(c.key); renderCleanup(); },
-          }, h("b", {}, c.name), h("span", { class: "count" }, plural(live.length, "item")), h("span", { class: "chev" }, icon(ICON_CHEV))),
-          h("p", {}, c.note)),
-        h("span", { class: "group-size" }, bytes(size)),
-        safe.length ? h("button", { class: "btn btn-sm", onclick: () => removeMany(safe, c.name) }, safe.length === live.length ? "Remove all" : `Remove ${safe.length} safe`) : h("span")),
-      h("ul", { class: "items" }, items.map(itemRow)));
-  }
-
-  function sureMeter(f) {
-    const n = f.confidence >= 0.85 ? 4 : f.confidence >= 0.65 ? 3 : f.confidence >= 0.45 ? 2 : 1;
-    const words = ["Check carefully first", "Worth checking first", "Probably safe", "Very likely safe"][n - 1];
-    return h("span", { class: `sure${n <= 1 ? " low" : n === 2 ? " mid" : ""}`, title: `${words} (${Math.round(f.confidence * 100)}% sure)`, "aria-label": words },
-      [1, 2, 3, 4].map((i) => h("i", { class: i <= n ? "on" : "" })));
-  }
-
-  function itemRow(f) {
-    const held = heldEntryFor(f.path);
-    const isOpen = state.open.has(f.id);
-    const when = f.kind === "UnusedApp" && f.last_used ? `opened ${age(f.last_used)}` : f.last_modified ? `changed ${age(f.last_modified)}` : "";
-    const toggle = () => { if (isOpen) state.open.delete(f.id); else state.open.add(f.id); renderCleanup(); };
-    let action;
-    if (held) action = h("button", { class: "btn btn-sm", onclick: () => putBack(held) }, "Put back");
-    else if (f.action === "Uninstall") action = h("button", { class: "btn btn-sm", onclick: openApps }, "Uninstall…");
-    else action = h("button", { class: "btn btn-sm", onclick: () => removeOne(f) }, "Remove");
-
-    return h("li", { class: `item${isOpen ? " open" : ""}${held ? " gone" : ""}` },
-      h("div", { class: "item-row" },
-        h("input", {
-          type: "checkbox", "aria-label": `Select ${nameOf(f)}`,
-          disabled: Boolean(held) || !removable(f), checked: state.selected.has(f.path),
-          onchange: (e) => { if (e.target.checked) state.selected.add(f.path); else state.selected.delete(f.path); renderCleanup(); },
-        }),
-        h("div", { class: "item-name" },
-          h("b", { title: nameOf(f) }, nameOf(f)),
-          h("span", { title: f.path }, held ? `In the holding area since ${date(held.moved_at)}` : where(f.path),
-            !held && needsAdmin(f) ? h("span", { class: "chip lock", title: "Windows only lets an administrator move this" }, "Needs administrator") : null)),
-        h("span", { class: "item-when" }, when),
-        h("span", { class: "item-size" }, bytes(f.size_bytes)),
-        h("span", { class: "path-row" }, held ? null : sureMeter(f), action),
-        h("button", { class: "icon-btn chev", "aria-expanded": String(isOpen), "aria-label": `Why ${nameOf(f)} is here`, onclick: toggle, style: isOpen ? "transform:rotate(180deg)" : "" }, icon(ICON_CHEV))),
-      isOpen ? h("div", { class: "item-detail" },
-        h("p", { class: "reason" }, f.reason),
-        f.warnings && f.warnings.length ? h("ul", { class: "warnings" }, f.warnings.map((w) => h("li", {}, w))) : null,
-        h("p", { class: "detail-facts" },
-          h("span", {}, h("b", {}, plural(f.file_count, "file"))),
-          f.last_used ? h("span", {}, "Last opened ", h("b", {}, age(f.last_used))) : null,
-          f.last_modified ? h("span", {}, "Last change inside ", h("b", {}, age(f.last_modified))) : null,
-          h("span", {}, "Begone is ", h("b", {}, `${Math.round(f.confidence * 100)}% sure`))),
-        h("div", { class: "path-row" },
-          h("span", { class: "path" }, f.path),
-          h("button", { class: "link", onclick: () => openExplorer(f.path) }, "Open in File Explorer"),
-          h("button", { class: "link", onclick: () => copy(f.path) }, "Copy path"))) : null);
-  }
-
-  function renderSelbar() {
-    const picked = scopedFindings().filter((f) => state.selected.has(f.path) && !heldEntryFor(f.path));
-    $("selbar").hidden = !picked.length;
-    if (!picked.length) return;
-    $("sel-text").textContent = `${plural(picked.length, "item")} selected, ${bytes(picked.reduce((a, f) => a + f.size_bytes, 0))}`;
-  }
-  $("sel-clear").addEventListener("click", () => { state.selected.clear(); renderCleanup(); });
-  $("sel-remove").addEventListener("click", () => {
-    const picked = scopedFindings().filter((f) => state.selected.has(f.path) && !heldEntryFor(f.path));
-    removeMany(picked, null);
-  });
-  $("search").addEventListener("input", (e) => { state.query = e.target.value; renderCleanup(); });
-  $("sort").addEventListener("change", (e) => { state.sort = e.target.value; renderCleanup(); });
-  $("scope-btn").addEventListener("click", () => { state.scope = state.scope === "all" ? "target" : "all"; render(); });
+  $("to-space").addEventListener("click", () => B.storage.showAll());
+  $("to-cleanup").addEventListener("click", () => B.storage.showKind(""));
 
   // ---------- Removing, putting back, deleting ----------
 
@@ -1296,25 +732,28 @@
   async function removeOne(f) {
     if (f.action === "ReviewOnly") {
       const ok = await confirmBox({
-        title: `Remove “${nameOf(f)}”?`,
+        title: `Move “${nameOf(f)}” to the holding area?`,
         body: ["Begone suggests looking at this one before removing it.", ...(f.warnings || []), "It goes to the holding area, so you can put it back."],
-        ok: "Remove",
+        ok: "Move to holding area",
       });
       if (!ok) return;
     }
     await moveItems([f]);
   }
 
-  async function removeMany(items, groupName) {
+  async function removeMany(items) {
     if (!items.length) return;
+    if (items.length === 1) { await removeOne(items[0]); return; }
+    const look = items.filter((f) => f.action === "ReviewOnly" || f.confidence < 0.45);
     const total = items.reduce((a, f) => a + f.size_bytes, 0);
-    const ok = items.length === 1 || await confirmBox({
-      title: `Remove ${groupName ? `all ${groupName.toLowerCase()}` : plural(items.length, "item")}?`,
+    const ok = await confirmBox({
+      title: `Move ${plural(items.length, "item")} to the holding area?`,
       body: [
-        `${plural(items.length, "item")}, ${bytes(total)}, go to the holding area. Every file is kept, and you can put any of them back.`,
+        `${bytes(total)} in all. Every file is kept, and you can put any of them back.`,
+        look.length ? h("p", { class: "why" }, `Begone suggests checking ${look.length === 1 ? "this one" : `these ${look.length}`} first: ${look.slice(0, 6).map(nameOf).join(", ")}${look.length > 6 ? " and more" : ""}.`) : null,
         h("ul", {}, items.slice(0, 30).map((f) => h("li", {}, `${nameOf(f)}, ${bytes(f.size_bytes)}`)), items.length > 30 ? h("li", {}, `and ${plural(items.length - 30, "more")}`) : null),
       ],
-      ok: `Remove ${plural(items.length, "item")}`,
+      ok: "Move to holding area",
     });
     if (ok) await moveItems(items);
   }
@@ -1323,9 +762,9 @@
     const items = await adminFirst(all);
     if (!items.length) return;
     const n = items.length;
-    $("sel-remove").disabled = true;
+    $("storage-go").disabled = true;
     const unlisten = await listen("batch-progress", (e) => {
-      if (n > 1) toast(`Removing ${e.payload.done} of ${n}…`);
+      if (n > 1) toast(`Moving ${e.payload.done} of ${n}…`);
     });
     try {
       const res = await call("move_to_holding", { items: items.map((f) => ({ path: f.path, reason: f.reason })) });
@@ -1347,7 +786,7 @@
       toast(`Couldn’t move ${n === 1 ? "it" : "them"}: ${e.message}`);
     } finally {
       unlisten();
-      $("sel-remove").disabled = false;
+      render();
     }
   }
 
@@ -1396,14 +835,14 @@
     $("held-actions").hidden = !items.length;
     $("held-empty").hidden = items.length > 0;
     $("held-list").replaceChildren(...items.map((e) =>
-      h("li", { class: "held" },
-        h("div", { class: "item-name" },
-          h("b", {}, leaf(e.original)),
-          h("span", { title: e.original }, `From ${e.original}`),
-          h("span", {}, `Removed ${age(e.moved_at)}`)),
+      h("li", { class: "entry" },
+        h("span", { class: "label" },
+          h("b", { title: e.original }, leaf(e.original)),
+          h("span", { class: "real", title: e.original }, `${e.original}, moved ${age(e.moved_at)}`)),
         h("span", { class: "size" }, bytes(e.size_bytes)),
-        h("button", { class: "btn btn-sm", onclick: () => putBack(e) }, "Put back"),
-        h("button", { class: "btn btn-sm btn-danger", onclick: () => deleteForGood([e]) }, "Delete for good"))));
+        h("span", { class: "row-actions" },
+          h("button", { class: "btn btn-sm", type: "button", onclick: () => putBack(e) }, "Put back"),
+          h("button", { class: "btn btn-sm btn-danger", type: "button", onclick: () => deleteForGood([e]) }, "Delete for good")))));
   }
   $("empty-btn").addEventListener("click", () => deleteForGood(state.held.items.slice()));
   $("held-folder").addEventListener("click", () => openExplorer(state.held.folder));
@@ -1461,7 +900,6 @@
     if (last && last.space && last.space.tree) {
       state.last = last;
       indexTree(state.last.space);
-      state.spaceStack = [state.last.space.tree];
     }
     show("overview");
 
@@ -1496,41 +934,19 @@
     if (state.last) {
       $("main").scrollTop = 600;
       await snap("overview-lower");
-      state.spaceStack = [state.last.space.tree];
-      show("space");
-      await snap("space");
-      const big = (state.last.space.tree.k || []).find((c) => c.k && c.k.length);
-      if (big) { state.spaceStack.push(big); renderSpace(); await snap("space-folder"); }
-      // The summed small items, opened one by one.
-      const top = state.last.space.tree;
-      const withSmall = [top, ...(top.k || [])].find((n) => !n.file && (n.l || n.r));
-      if (withSmall) {
-        state.spaceStack = withSmall === top ? [top] : [top, withSmall];
-        await openSmall(withSmall, withSmall.l ? "files" : "folders");
-        const v = state.spaceStack[state.spaceStack.length - 1];
-        logEvent(`space small ${v.k ? v.k.length : 0} items, ${bytes(v.s || 0)}`);
-        await snap("space-small");
-      }
-      if (!scopedFindings().length) state.scope = "all";
-      show("cleanup");
-      const first = visible()[0];
-      if (first) { state.open.add(first.id); renderCleanup(); }
-      await snap("cleanup");
-      if (wc.loading) { for (let i = 0; i < 60 && wc.loading; i += 1) await wait(500); }
-      $("main").scrollTop = 0;
-      await snap("cleanup-windows");
-      show("holding");
-      await snap("holding");
     }
     for (const run of extraSnaps) await run(snap);
     logEvent("done");
   }
 
-  // What tools.js (Fetch, Memory, Startup, Privacy, Pen drives, Settings) uses.
+  // What storage.js, tools.js and fetchbar.js use.
   const extraSnaps = [];
-  window.BegoneApp = {
-    inApp, call, listen, logEvent, wait, $, h, icon, bytes, count, plural, age, date, leaf, toast, confirmBox,
-    openExplorer, copy, show, render, state,
+  const B = {
+    inApp, call, listen, logEvent, wait, $, h, bytes, count, plural, pct, age, date, leaf, lower, join, norm, toast, confirmBox,
+    openExplorer, openApps, copy, show, render, state, runScan, driveLabel,
+    // The scan's tree and what was found, for storage.js.
+    parents, groupOfNode, classify, segsOf, pathOf, describe, heldEntryFor, nameOf, removable, needsAdmin,
+    liveFindings, CATS, catOf, removeOne, removeMany,
     addView: (name, v) => { extraViews[name] = v; },
     addDemoCalls: (calls) => Object.assign(demoCalls, calls),
     addSnaps: (run) => extraSnaps.push(run),
@@ -1541,13 +957,13 @@
     forgetScans: () => {
       state.last = null;
       state.history = [];
-      state.spaceStack = [];
       state.selected.clear();
     },
     forgetPrefs: () => {
-      state.prefs = { target: null, folder: null, infoClosed: false };
+      state.prefs = { target: null, folder: null };
     },
   };
+  window.BegoneApp = B;
 
   // tools.js is loaded right after this file; start once it has added its screens.
   window.addEventListener("DOMContentLoaded", start);

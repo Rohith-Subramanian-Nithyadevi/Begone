@@ -51,6 +51,8 @@ pub struct Prefs {
     pub zoom: Option<f64>,
     /// The first-run welcome was seen.
     pub welcomed: bool,
+    /// Passing searches on to the web or an AI site.
+    pub web: crate::web::Web,
 }
 
 impl Default for Prefs {
@@ -66,6 +68,7 @@ impl Default for Prefs {
             width: None,
             zoom: None,
             welcomed: false,
+            web: Default::default(),
         }
     }
 }
@@ -179,6 +182,14 @@ pub fn start(app: &AppHandle) {
 pub fn set(app: &AppHandle, next: Prefs, start_with: bool) -> Result<Info, String> {
     let before = prefs();
     let mut next = next;
+    for (on, pick, url) in [
+        (next.web.search_on, &next.web.search, &next.web.search_url),
+        (next.web.ai_on, &next.web.ai, &next.web.ai_url),
+    ] {
+        if on && pick == "custom" {
+            crate::web::check_custom(url)?;
+        }
+    }
     // Position and the welcome flag aren't the settings screen's to change.
     next.x = before.x;
     next.y = before.y;

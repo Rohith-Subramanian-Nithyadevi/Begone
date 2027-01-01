@@ -559,12 +559,29 @@ fn steam_data(notes: &mut Vec<String>) -> (Vec<InstalledApp>, Vec<UsageRecord>) 
     (apps, usage)
 }
 
+/// Windows gives %TEMP% by its short name (`JANEDO~1`) when the user's name has
+/// a space or is long. The same folder by its full name, so it matches what a
+/// listing of the drive shows.
+fn full_name(p: PathBuf) -> PathBuf {
+    if !p.to_string_lossy().contains('~') {
+        return p;
+    }
+    let Ok(full) = p.canonicalize() else { return p };
+    match full.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(plain) if !plain.starts_with("UNC") => PathBuf::from(plain),
+        _ => p,
+    }
+}
+
 /// The folders Begone scans, and the only places it will move things out of.
 pub fn default_roots() -> Vec<ScanRoot> {
     let mut roots = Vec::new();
     let mut add = |kind: RootKind, p: Option<PathBuf>| {
         if let Some(p) = p.filter(|p| p.is_dir()) {
-            roots.push(ScanRoot { kind, path: p });
+            roots.push(ScanRoot {
+                kind,
+                path: full_name(p),
+            });
         }
     };
     let local = env_path("LOCALAPPDATA");
@@ -606,4 +623,33 @@ pub fn default_roots() -> Vec<ScanRoot> {
     let mut seen = HashSet::new();
     roots.retain(|r| seen.insert(path_key(&r.path)));
     roots
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_names_become_full_ones() {
+        // Program Files has a short name on every drive that keeps them.
+        let short = PathBuf::from(r"C:\PROGRA~1");
+        if short.is_dir() {
+            let full = full_name(short);
+            assert!(!full.to_string_lossy().contains('~'), "{full:?}");
+            assert!(full.to_string_lossy().starts_with(r"C:\Program Files"));
+        }
+        let plain = PathBuf::from(r"C:\Windows");
+        assert_eq!(full_name(plain.clone()), plain);
+    }
+
+    #[test]
+    fn roots_have_no_short_names() {
+        for r in default_roots() {
+            let p = r.path.to_string_lossy().into_owned();
+            let long = r.path.canonicalize().unwrap();
+            if !long.to_string_lossy().contains('~') {
+                assert!(!p.contains('~'), "{p}");
+            }
+        }
+    }
 }

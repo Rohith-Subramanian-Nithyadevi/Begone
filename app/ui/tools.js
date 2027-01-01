@@ -80,7 +80,7 @@
     ["all", "Everything"], ["folders", "Folders"], ["documents", "Documents"], ["pictures", "Pictures"],
     ["videos", "Videos"], ["audio", "Music and audio"], ["programs", "Programs"], ["code", "Code"],
   ];
-  const fetchState = { kind: "all", seq: 0, results: null, sel: 0, status: null, started: false };
+  const fetchState = { inside: [], back: [], web: null, kind: "all", seq: 0, results: null, sel: 0, status: null, started: false };
   const { fileTile } = window.BegoneTypes;
 
   // Apps' own icons, asked for in the background once each; the letter shows
@@ -112,7 +112,7 @@
 
   function renderKinds() {
     $("fetch-kinds").replaceChildren(...KINDS.map(([k, name]) => h("button", {
-      class: "chip-btn", role: "radio", "aria-checked": String(fetchState.kind === k), type: "button",
+      role: "radio", "aria-checked": String(fetchState.kind === k), type: "button",
       onclick: () => { fetchState.kind = k; renderKinds(); runSearch(); $("fetch-q").focus(); },
     }, name)));
   }
@@ -171,15 +171,61 @@
   const runSearch = debounce(async () => {
     const q = $("fetch-q").value.trim();
     const seq = ++fetchState.seq;
-    if (!q) { fetchState.results = null; renderHits(); return; }
+    const at = fetchState.inside[fetchState.inside.length - 1];
+    if (!q && !at) { fetchState.results = null; renderHits(); return; }
     try {
-      const r = await call("search_query", { query: q, kind: fetchState.kind });
+      const r = at
+        ? await call("search_inside", { folder: at.path, query: q })
+        : await call("search_query", { query: q, kind: fetchState.kind });
       if (seq !== fetchState.seq) return; // a newer search is on its way
       fetchState.results = r;
       fetchState.sel = 0;
       renderHits();
     } catch (e) { toast(e.message); }
   }, 40);
+
+  // Look inside a folder without leaving the search, and come back.
+  function goInside(hit) {
+    fetchState.back.push({ q: $("fetch-q").value, sel: fetchState.sel });
+    fetchState.inside.push({ path: hit.path, name: hit.name });
+    $("fetch-q").value = "";
+    showInside();
+    runSearch();
+  }
+  async function goOut() {
+    fetchState.inside.pop();
+    const b = fetchState.back.pop() || { q: "", sel: 0 };
+    $("fetch-q").value = b.q;
+    showInside();
+    fetchState.seq += 1;
+    const seq = fetchState.seq;
+    const at = fetchState.inside[fetchState.inside.length - 1];
+    try {
+      const r = at ? await call("search_inside", { folder: at.path, query: b.q.trim() })
+        : b.q.trim() ? await call("search_query", { query: b.q.trim(), kind: fetchState.kind }) : null;
+      if (seq !== fetchState.seq) return;
+      fetchState.results = r;
+      fetchState.sel = b.sel;
+      renderHits();
+      markSel();
+    } catch (e) { toast(e.message); }
+  }
+  function showInside() {
+    const names = fetchState.inside.map((x) => x.name);
+    $("fetch-in").hidden = !names.length;
+    $("fetch-in").textContent = names.length ? `${names.slice(-2).join(" › ")} ›` : "";
+    $("fetch-in").title = names.length ? fetchState.inside[names.length - 1].path : "";
+    $("fetch-kinds").hidden = names.length > 0;
+    $("fetch-q").placeholder = names.length ? "Filter this folder" : "Find a file, folder or app";
+  }
+
+  // The web and AI rows, when they're on in Settings.
+  function renderWeb(q) {
+    const on = window.BegoneWeb ? window.BegoneWeb.rows(fetchState.web) : [];
+    $("fetch-web").replaceChildren(...(q && !fetchState.inside.length ? on : []).map((w) => h("button", {
+      class: "btn", type: "button", onclick: () => window.BegoneWeb.open(call, w, q).then((t) => t && toast(t)).catch((e) => toast(e.message)),
+    }, w.label)));
+  }
 
   // Bold the part of the name that matched.
   function marked(name, q) {
@@ -213,18 +259,24 @@
     fileTile(hit, "hit-kind"),
     h("span", { class: "hit-text" },
       h("span", { class: "hit-name" }, ...marked(hit.name, q)),
-      h("span", { class: "hit-folder" }, hit.folder)),
+      h("span", { class: "hit-folder" }, h("bdi", {}, hit.folder))),
     h("span", { class: "hit-meta" }, hit.dir ? "Folder" : hit.size != null ? bytes(hit.size) : "", hit.modified ? h("small", {}, age(hit.modified)) : null),
     h("span", { class: "hit-actions" },
-      h("button", { class: "btn btn-sm", type: "button", onclick: (e) => { e.stopPropagation(); openHit(hit); } }, "Open"),
-      h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: (e) => { e.stopPropagation(); B.openExplorer(hit.path); } }, "Show in folder"),
+      hit.dir ? h("button", { class: "btn btn-sm", type: "button", onclick: (e) => { e.stopPropagation(); goInside(hit); $("fetch-q").focus(); } }, "Look inside") : null,
+      h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: (e) => { e.stopPropagation(); openHit(hit); } }, "Open"),
+      h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: (e) => { e.stopPropagation(); B.openExplorer(hit.path); } }, "Show in File Explorer"),
       h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: (e) => { e.stopPropagation(); B.copy(hit.path); } }, "Copy path")))));
+    renderWeb(q);
+    const at = fetchState.inside[fetchState.inside.length - 1];
     const empty = $("fetch-empty");
     const building = fetchState.status && fetchState.status.state === "building";
-    if (!q) {
+    if (at) {
+      empty.hidden = hits.length > 0;
+      empty.replaceChildren(h("p", { class: "empty-title" }, q ? `Nothing called “${q}” in ${at.name}` : `${at.name} is empty`), h("p", {}, "Press the left arrow to go back."));
+    } else if (!q) {
       empty.hidden = false;
-      empty.replaceChildren(h("p", { class: "empty-title" }, "Type part of a name."),
-        h("p", {}, "Fetch searches every file and folder on your PC’s own drives, and the apps in your Start menu. Press Enter to open the top result, or use the arrow keys to pick another."));
+      empty.replaceChildren(h("p", { class: "empty-title" }, "Type part of a name"),
+        h("p", {}, "Fetch searches every file and folder on your PC’s own drives, and the apps in your Start menu. Enter opens the selected result. The right arrow looks inside a folder, the left arrow goes back."));
     } else if (!hits.length && !(r && r.apps.length)) {
       empty.hidden = false;
       empty.replaceChildren(h("p", { class: "empty-title" }, building ? "Still reading your drives…" : `Nothing called “${q}”.`),
@@ -248,10 +300,20 @@
       const apps = fetchState.results ? fetchState.results.apps : [];
       if (fetchState.sel === 0 && apps.length && (!hits.length || apps[0].name.toLowerCase() === $("fetch-q").value.trim().toLowerCase())) openApp(apps[0]);
       else if (hits[fetchState.sel]) openHit(hits[fetchState.sel]);
-    } else if (e.key === "Escape") { $("fetch-q").value = ""; runSearch(); }
+    } else if (e.key === "ArrowRight" && !e.shiftKey && !e.ctrlKey && hits[fetchState.sel] && hits[fetchState.sel].dir
+      && e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length) {
+      e.preventDefault();
+      goInside(hits[fetchState.sel]);
+    } else if (fetchState.inside.length && ((e.key === "ArrowLeft" && e.target.selectionStart === 0 && e.target.selectionEnd === 0) || (e.key === "Backspace" && !e.target.value))) {
+      e.preventDefault();
+      goOut();
+    } else if (e.key === "Escape") {
+      if (fetchState.inside.length) goOut();
+      else { $("fetch-q").value = ""; runSearch(); }
+    }
   });
   document.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K" || (e.key === "f" && B.state.view !== "cleanup"))) {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K" || (e.key === "f" && B.state.view !== "storage"))) {
       e.preventDefault();
       if (B.state.view !== "fetch") B.show("fetch");
       $("fetch-q").focus();
@@ -262,6 +324,8 @@
   B.addView("fetch", {
     enter: () => {
       renderKinds();
+      showInside();
+      call("bar_info").then((i) => { fetchState.web = i && i.web; renderWeb($("fetch-q").value.trim()); }).catch(swallow);
       if (!fetchState.started) startIndex(false);
       else call("search_status").then((s) => { fetchState.status = s; renderFetchStatus(); if (s.state === "building" || s.checking) pollIndex(); }).catch(swallow);
       renderFetchStatus();
@@ -272,11 +336,11 @@
 
   // ---------------------------------------------------------------- Memory
 
-  const memState = { snap: null, timer: null, open: new Set(["app", "background"]), ended: new Map() };
+  const memState = { snap: null, timer: null, tab: "all", sig: "" };
   const GROUPS = [
     { key: "app", name: "Apps you have open", note: "They have a window on screen." },
     { key: "background", name: "Running in the background", note: "No window. Some are useful, like sync or your keyboard’s software; others just sit there." },
-    { key: "windows", name: "Part of Windows", note: "Windows needs these. Begone won’t end them." },
+    { key: "windows", name: "Part of Windows", note: "Windows needs these, so Begone won’t end them." },
   ];
 
   async function tickMemory() {
@@ -291,78 +355,116 @@
     $("nav-memory").textContent = s ? `${s.load}%` : "";
   }
 
+  // Busy or unused apps with no window: the ones worth a look.
+  const called = (a) => !a.protected && Boolean(a.hog || a.flag);
+  const inUse = () => memState.snap.total - memState.snap.available;
+
+  // Rows are groups, then apps, then an app's processes.
+  function memRoots() {
+    const s = memState.snap;
+    if (!s) return [];
+    if (memState.tab === "look") return s.apps.filter(called);
+    return GROUPS.map((g) => {
+      const apps = s.apps.filter((a) => a.group === g.key);
+      const sum = (get) => apps.reduce((t, a) => t + get(a), 0);
+      return { top: g, name: g.name, apps, bytes: sum((a) => a.bytes), cpu: sum((a) => a.cpu), n: sum((a) => a.pids.length) };
+    });
+  }
+  const isProc = (i) => i.pid != null;
+  function memNote(i) {
+    if (i.top || isProc(i)) return null;
+    if (i.hog && !i.protected) return h("span", { class: "warn" }, "Busy in the background");
+    if (i.flag && !i.protected) return h("span", { class: "warn" }, "Holding memory, not used lately");
+    if (i.efficient) return "Efficiency mode";
+    return i.usage && i.usage.lastRun ? age(i.usage.lastRun) : "";
+  }
+  const memTable = window.BegoneTree($("mem-table"), {
+    label: "Apps by memory",
+    sort: { key: "bytes", dir: -1 },
+    columns: [
+      { key: "name", label: "Name", width: "minmax(190px, 1fr)", value: (i) => i.name, cell: (i) => h("span", { title: i.path || "" }, isProc(i) ? `${i.name} (${i.pid})` : i.name) },
+      { key: "bytes", label: "Memory", width: "88px", num: true, value: (i) => i.bytes, cell: (i) => bytes(i.bytes) },
+      { key: "share", label: "Share", width: "minmax(100px, 180px)", value: (i) => i.bytes, cell: (i) => {
+        const p = Math.min(100, (100 * i.bytes) / Math.max(1, inUse()));
+        return h("span", { class: "share" }, h("i", { style: `width:${p.toFixed(1)}%` }), h("span", {}, `${p < 10 ? p.toFixed(1) : Math.round(p)}%`));
+      } },
+      { key: "cpu", label: "Processor", width: "90px", num: true, value: (i) => i.cpu, cell: (i) => (i.cpu >= 0.1 ? `${i.cpu.toFixed(1)}%` : h("span", { class: "dim" }, "0%")) },
+      { key: "n", label: "Processes", width: "90px", num: true, value: (i) => (i.top ? i.n : isProc(i) ? 0 : i.pids.length), cell: (i) => (isProc(i) ? "" : count(i.top ? i.n : i.pids.length)) },
+      { key: "note", label: "Last opened", width: "minmax(140px, 240px)", value: (i) => (i.usage && i.usage.lastRun) || 0, cell: memNote },
+    ],
+    roots: memRoots,
+    id: (i) => (i.top ? `g:${i.top.key}` : isProc(i) ? `p:${i.pid}` : `a:${i.key}`),
+    kids: (i) => (i.top ? i.apps : !isProc(i) && i.procs && i.procs.length > 1 ? i.procs : null),
+    icon: (i) => (i.top ? null : fileTile({ name: "app.exe", path: i.path || null, dir: false })),
+    onSelect: () => renderMemAbout(),
+    rowClass: (i) => (i.top ? "head-row" : ""),
+  });
+  memTable.open("g:app", "g:background");
+
   function renderMemory() {
     const s = memState.snap;
-    if (!s) return;
-    const used = s.total - s.available;
-    $("mem-total").textContent = `${bytes(used)} of ${bytes(s.total)} in use`;
-    const by = { app: 0, background: 0, windows: 0 };
-    for (const a of s.apps) by[a.group] += a.bytes;
-    const other = Math.max(0, used - by.app - by.background - by.windows);
-    const segs = [
-      ["app", by.app, "var(--g-files)", "Open apps"],
-      ["background", by.background, "var(--g-apps)", "Background"],
-      ["windows", by.windows + other, "var(--g-system)", "Windows and the rest"],
-    ];
-    $("mem-bar").replaceChildren(...segs.map(([, v, c, name]) => h("span", { style: `--seg:${c};flex-grow:${v}`, title: `${name}: ${bytes(v)}` })),
-      h("span", { class: "free", style: `flex-grow:${s.available}`, title: `Free: ${bytes(s.available)}` }));
-    $("mem-legend").replaceChildren(...segs.map(([, v, c, name]) => h("li", {}, h("span", { class: "swatch", style: `--seg:${c}` }), name, h("b", {}, bytes(v)))),
-      h("li", {}, h("span", { class: "swatch", style: "--seg:var(--line)" }), "Free", h("b", {}, bytes(s.available))));
-
-    const hogs = s.apps.filter((a) => a.hog && !a.protected).sort((x, y) => y.cpuAvg - x.cpuAvg);
-    const hbox = $("mem-hogs");
-    hbox.hidden = !hogs.length;
-    if (hogs.length) {
-      const power = s.onBattery === true
-        ? `You’re on battery${s.battery != null ? ` at ${s.battery}%` : ""}, so this shortens how long it lasts.`
-        : s.onBattery === false ? "You’re plugged in now; on battery this would shorten how long it lasts." : null;
-      hbox.replaceChildren(
-        h("h2", {}, `${plural(hogs.length, "app")} ${hogs.length === 1 ? "is" : "are"} working hard in the background`),
-        h("p", { class: "why" }, "Efficiency mode keeps an app running but slows it right down, as Task Manager does. Ending it stops it until it starts again.", power ? ` ${power}` : ""),
-        h("ul", { class: "mem-rows" }, ...hogs.map((a) => memRow(a, true))));
+    if (!s) { $("mem-table").hidden = true; $("mem-empty").hidden = true; return; }
+    $("mem-total").textContent = `${bytes(inUse())} of ${bytes(s.total)} in use`;
+    const look = s.apps.filter(called);
+    if (!look.length && memState.tab === "look" && !memTable.current()) memState.tab = "all";
+    const tabs = [["all", "All apps", null], ["look", "Worth closing", look.length ? bytes(look.reduce((t, a) => t + a.bytes, 0)) : null]];
+    const sig = JSON.stringify([memState.tab, tabs]);
+    if (memState.tabs !== sig) {
+      memState.tabs = sig;
+      $("mem-tabs").replaceChildren(...tabs.map(([key, name, note]) => h("button", {
+        type: "button", role: "tab", "aria-selected": String(memState.tab === key),
+        onclick: () => { memState.tab = key; memTable.rest(); renderMemory(); },
+      }, name, note ? h("small", {}, note) : null)));
     }
-    const flagged = s.apps.filter((a) => a.flag && !a.protected && !a.hog);
-    const fbox = $("mem-flagged");
-    fbox.hidden = !flagged.length;
-    if (flagged.length) {
-      const total = flagged.reduce((t, a) => t + a.bytes, 0);
-      fbox.replaceChildren(
-        h("h2", {}, `${plural(flagged.length, "app")} you don’t seem to use ${flagged.length === 1 ? "is" : "are"} holding ${bytes(total)}`),
-        h("ul", { class: "mem-rows" }, ...flagged.map((a) => memRow(a))));
-    }
-    $("mem-groups").replaceChildren(...GROUPS.map((g) => {
-      const list = s.apps.filter((a) => a.group === g.key && !((a.flag || a.hog) && !a.protected));
-      const total = s.apps.filter((a) => a.group === g.key).reduce((t, a) => t + a.bytes, 0);
-      const open = memState.open.has(g.key);
-      return h("section", { class: "group mem-group" },
-        h("button", {
-          class: "group-head", type: "button", "aria-expanded": String(open),
-          onclick: () => { if (open) memState.open.delete(g.key); else memState.open.add(g.key); renderMemory(); },
-        }, h("span", { class: "group-title" }, h("b", {}, g.name), h("small", {}, g.note)), h("span", { class: "group-size" }, bytes(total))),
-        open ? h("ul", { class: "mem-rows" }, ...list.map((a) => memRow(a))) : null);
-    }));
+    const none = memState.tab === "look" && !look.length;
+    $("mem-table").hidden = none;
+    $("mem-empty").hidden = !none;
+    if (none) $("mem-empty").replaceChildren(h("p", { class: "empty-title" }, "Nothing worth closing"), h("p", {}, "No app is sitting in the background unused or keeping the processor busy."));
+    memTable.refresh();
+    renderMemAbout();
   }
 
-  function memRow(a, hogRow) {
-    const u = a.usage;
-    const last = u && u.lastRun ? `Last opened ${age(u.lastRun)}` : u ? "Opened before, date unknown" : null;
-    const item = startupFor(a.path);
-    const why = hogRow ? a.hog : a.flag;
-    return h("li", { class: `mem-row${why ? " flagged-row" : ""}` },
-      h("span", { class: "label" },
-        h("b", {}, a.name, a.pids.length > 1 ? h("small", {}, ` ${a.pids.length} processes`) : null,
-          a.efficient ? h("span", { class: "chip", title: "Begone slowed it down to save power" }, "Efficiency mode") : null),
-        why ? h("span", { class: "why" }, why) : last ? h("span", { class: "note" }, last) : null,
-        a.path ? h("span", { class: "real" }, a.path) : null),
-      h("span", { class: "cpu" }, a.cpu >= 0.1 ? `${a.cpu.toFixed(1)}% CPU` : "idle"),
-      h("span", { class: "size" }, bytes(a.bytes)),
-      h("span", { class: "row-actions" },
-        item && item.enabled ? h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => setStartup(item, false) }, "Stop it starting") : null,
-        !a.protected && (hogRow || a.efficient)
-          ? h("button", { class: "btn btn-sm", type: "button", onclick: () => setEfficiency(a, !a.efficient) }, a.efficient ? "Back to normal" : "Efficiency mode")
-          : null,
-        a.protected ? h("span", { class: "chip lock", title: "Part of Windows or Begone" }, "Kept") :
-          h("button", { class: "btn btn-sm", type: "button", onclick: () => endApp(a) }, "End")));
+  // The row with the cursor. Its buttons are made again only when they
+  // change, so the two-second refresh never takes one away from under a click.
+  function renderMemAbout() {
+    const box = $("mem-about");
+    const i = memState.snap && memTable.current();
+    const text = [];
+    const acts = [];
+    if (!i) text.push(h("p", { class: "muted" }, "Pick an app to see more about it or end it. Right opens an app to show its processes."));
+    else if (i.top) text.push(h("b", {}, i.name), h("p", { class: "muted" }, i.top.note));
+    else {
+      const a = isProc(i) ? memState.snap.apps.find((x) => x.pids.includes(i.pid)) : i;
+      if (!a) return;
+      const item = startupFor(a.path);
+      const u = a.usage;
+      text.push(h("b", {}, isProc(i) ? `${i.name}, process ${i.pid} of ${a.name}` : a.name));
+      if (a.path) text.push(h("p", { class: "path" }, a.path));
+      if (a.hog && !a.protected) {
+        const s = memState.snap;
+        text.push(h("p", { class: "why" }, a.hog, s.onBattery === true ? ` You’re on battery${s.battery != null ? ` at ${s.battery}%` : ""}, so this shortens how long it lasts.` : ""));
+      }
+      if (a.flag && !a.protected) text.push(h("p", { class: "why" }, a.flag));
+      text.push(h("p", { class: "muted" }, [
+        u && u.lastRun ? `Last opened ${age(u.lastRun)}.` : null,
+        item && item.enabled ? "Starts when you sign in." : null,
+        a.protected ? "Part of Windows or Begone, so Begone won’t end it." : null,
+      ].filter(Boolean).join(" ")));
+      if (!a.protected) {
+        acts.push(["End", "btn btn-sm", () => endApp(a)]);
+        if (a.efficient || a.hog || a.group === "background") acts.push([a.efficient ? "Back to normal speed" : "Efficiency mode", "btn btn-sm", () => setEfficiency(a, !a.efficient)]);
+      }
+      if (item && item.enabled && item.canChange) acts.push(["Stop it starting at sign-in", "btn btn-sm", () => setStartup(item, false)]);
+      if (a.path) acts.push(["Open in File Explorer", "btn btn-sm btn-quiet", () => B.openExplorer(a.path)]);
+    }
+    const sig = `${i ? (i.top ? i.top.key : i.pid || i.key) : ""}|${acts.map((x) => x[0]).join("|")}`;
+    let left = box.querySelector(".about-text");
+    if (!left || sig !== memState.sig) {
+      memState.sig = sig;
+      left = h("div", { class: "about-text" });
+      box.replaceChildren(left, h("div", { class: "about-acts" }, acts.map(([name, cls, run]) => h("button", { class: cls, type: "button", onclick: run }, name))));
+    }
+    left.replaceChildren(...text);
   }
 
   async function setEfficiency(a, on) {
@@ -382,7 +484,7 @@
   async function endApp(a) {
     const body = [
       `${a.name} will close${a.pids.length > 1 ? `, with its ${a.pids.length} processes,` : ""} and free about ${bytes(a.bytes)}. Anything unsaved in it is lost.`,
-      a.path ? "You can start it again from Settings > Changes, or from the Undo that appears." : "Begone can’t start this one again for you.",
+      a.path ? "You can start it again from the list of changes in Settings." : "Begone can’t start this one again for you.",
     ];
     await change({
       title: `End ${a.name}?`, body, ok: "End it", danger: true,
@@ -423,6 +525,8 @@
     if (render !== false) B.render();
   }
 
+  // "Sign-in entry, your sign-in list (Run)", without saying "Service" twice.
+  const startWhere = (i) => (i.kind === "service" ? i.location : `${KIND_WORD[i.kind] || i.kind}, ${i.location.charAt(0).toLowerCase()}${i.location.slice(1)}`);
   const KIND_WORD = { run: "Sign-in entry", folder: "Startup folder", task: "Scheduled task", service: "Service", policy: "Set by a policy" };
 
   async function setStartup(item, enabled) {
@@ -467,19 +571,19 @@
     $("startup-sub").textContent = `${plural(on, "thing")} start${on === 1 ? "s" : ""} when you sign in. ${count(hidden.length)} of the ${count(items.length)} below aren’t in Windows’ own Startup settings.`;
     const running = new Map();
     for (const a of (memState.snap && memState.snap.apps) || []) if (a.path) running.set(lc(a.path), a);
-    const section = (title, note, list) => list.length ? h("section", { class: "group" },
-      h("div", { class: "group-head static" }, h("span", { class: "group-title" }, h("b", {}, title), h("small", {}, note)), h("span", { class: "group-size" }, `${list.filter((i) => i.enabled).length} on`)),
-      h("ul", { class: "su-rows" }, ...list.map((i) => {
+    const section = (title, note, list) => list.length ? h("section", { class: "section" },
+      h("div", { class: "section-head" }, h("h2", {}, title), h("span", { class: "muted num" }, `${list.filter((i) => i.enabled).length} on`)),
+      h("p", { class: "fine small" }, note),
+      h("ul", { class: "rows" }, ...list.map((i) => {
         const r = i.exe && running.get(lc(i.exe));
-        return h("li", { class: `su-row${i.enabled ? "" : " off"}` },
+        return h("li", { class: `entry sw${i.enabled ? "" : " off"}` },
           toggle(i.enabled, `${i.name} starts at sign-in`, (v) => setStartup(i, v), !i.canChange,
             !i.canChange ? (i.kind === "policy" ? "Set by a policy" : "Needs administrator rights") : null),
           h("span", { class: "label" },
             h("span", { class: "title" }, h("b", {}, i.name),
-              i.missing ? h("span", { class: "chip warn" }, "Program is gone") : null,
-              r ? h("span", { class: "chip" }, `Running, ${bytes(r.bytes)}`) : null),
-            h("span", { class: "note" }, `${KIND_WORD[i.kind] || i.kind}. ${i.location}${i.allUsers && !/everyone/i.test(i.location) ? ". For everyone on this PC" : ""}`),
-            h("span", { class: "real", title: i.command }, i.command)));
+              i.missing ? h("span", { class: "tag warn" }, "Program is gone") : null,
+              r ? h("span", { class: "tag" }, `Running, ${bytes(r.bytes)}`) : null),
+            h("span", { class: "real", title: i.command }, `${startWhere(i)}${i.allUsers && !/everyone/i.test(i.location) ? ", for everyone" : ""}. ${i.command}`)));
       }))) : null;
     $("startup-groups").replaceChildren(...[
       section("In Windows’ Startup settings", "You can also see these in Settings > Apps > Startup.", items.filter((i) => i.inSettings)),
@@ -536,7 +640,7 @@
       const on = d.id === privacyTab;
       const inUse = d.apps.some((x) => x.inUse);
       return h("button", {
-        class: `seg-btn${on ? " on" : ""}`, type: "button", role: "tab", "aria-selected": String(on),
+        type: "button", role: "tab", "aria-selected": String(on),
         onclick: () => { privacyTab = d.id; renderPrivacy(); },
       },
       inUse ? h("span", { class: "seg-live", title: "In use now" }) : null,
@@ -548,22 +652,22 @@
       const apps = [...d.apps].sort((a, b) => (b.inUse - a.inUse) || ((b.lastStart || 0) - (a.lastStart || 0)));
       const store = apps.filter((a) => !a.desktop);
       const desk = apps.filter((a) => a.desktop);
-      const used = (a) => a.inUse ? h("span", { class: "chip live" }, "Using it now") : h("span", { class: "note" }, a.lastStart ? `Last used ${age(a.lastStart)}` : "Allowed, not used yet");
+      const used = (a) => a.inUse ? h("span", { class: "tag live" }, "Using it now") : h("span", { class: "note" }, a.lastStart ? `Last used ${age(a.lastStart)}` : "Allowed, not used yet");
       return h("section", { class: `device${d.allowed && !d.machineBlocked ? "" : " off"}` },
         h("div", { class: "device-head" },
           h("h2", {}, d.name),
-          d.machineBlocked ? h("span", { class: "chip lock" }, "Off for this whole PC") :
+          d.machineBlocked ? h("span", { class: "tag" }, "Off for this whole PC") :
             toggle(d.allowed, `Let apps use your ${what}`, (v) => setAccess(d, "device", v))),
         d.machineBlocked ? h("p", { class: "fine" }, `An administrator or a policy turned the ${what} off for everyone. Change it in Windows Settings > Privacy & security.`) : null,
         store.length ? h("h3", {}, "Microsoft Store apps") : null,
-        store.length ? h("ul", { class: "acc-rows" }, ...store.map((a) => h("li", { class: "acc-row" },
+        store.length ? h("ul", { class: "rows" }, ...store.map((a) => h("li", { class: "entry acc" },
           h("span", { class: "label" }, h("b", {}, a.name), used(a)),
           toggle(a.allowed, `${a.name} can use your ${what}`, (v) => setAccess(d, a.id, v, a.name), !d.allowed)))) : null,
-        h("div", { class: "desk-head" },
+        h("div", { class: "device-head" },
           h("h3", {}, "Desktop apps"),
           toggle(d.desktopAllowed, `Let desktop apps use your ${what}`, (v) => setAccess(d, "desktop", v, "desktop apps"), !d.allowed)),
         h("p", { class: "fine" }, "Windows lets you turn desktop apps on or off only all together. Begone shows which ones used it."),
-        desk.length ? h("ul", { class: "acc-rows" }, ...desk.map((a) => h("li", { class: "acc-row" },
+        desk.length ? h("ul", { class: "rows" }, ...desk.map((a) => h("li", { class: "entry acc" },
           h("span", { class: "label" }, h("b", {}, a.name), used(a), a.path ? h("span", { class: "real" }, a.path) : null)))) :
           h("p", { class: "fine" }, `No desktop app has used your ${what}.`));
     }));
@@ -599,12 +703,12 @@
       const vols = d.volumes.filter((v) => v.letter);
       const used = vols.reduce((t, v) => t + (v.size - v.free), 0);
       const canFormat = d.allowed && vols.length === 1 && d.style !== "RAW";
-      return h("section", { class: `disk${d.needsRepair ? " hurt" : ""}${d.allowed ? "" : " refused"}` },
+      return h("li", { class: `disk${d.allowed ? "" : " refused"}` },
         h("div", { class: "disk-head" },
           h("span", { class: "disk-name" }, h("b", {}, vols[0] && vols[0].label ? vols[0].label : d.name),
-            h("small", {}, `${d.name}, ${bytes(d.size)}, ${d.bus}`)),
-          h("span", { class: "disk-letters" }, vols.length ? vols.map((v) => `${v.letter}:`).join(" ") : "No letter")),
-        vols.length ? h("div", { class: "target-bar" }, h("span", { style: `width:${Math.max(1, (100 * used) / d.size)}%` })) : null,
+            h("span", { class: "muted small" }, `${d.name}, ${bytes(d.size)}, ${d.bus}`)),
+          h("span", { class: "muted" }, vols.length ? vols.map((v) => `${v.letter}:`).join(" ") : "No letter")),
+        vols.length ? h("span", { class: "meter", "aria-hidden": "true" }, h("i", { style: `width:${Math.max(1, (100 * used) / d.size)}%` })) : null,
         h("p", { class: "note" }, vols.length
           ? vols.map((v) => `${v.letter}: ${v.fs || "unknown format"}, ${bytes(v.free)} free of ${bytes(v.size)}`).join(". ")
           : d.style === "RAW" ? "Windows can’t read it: no partition table. Repair sets it up again." : "No part of it has a drive letter."),
@@ -705,7 +809,7 @@
     search: { name: "Fetch index", note: "The list of files Fetch searches, saved so Begone doesn’t read your drives again at every start. Clearing it makes Fetch read every drive again next time." },
     webview: { name: "Window cache", note: "Files the app’s window keeps, like any browser. Clearing it also forgets the window’s own settings." },
     changes: { name: "Changes list", note: "The list below. Clearing it removes the Undo buttons, not the changes." },
-    prefs: { name: "Your choices", note: "The drive you picked, scan settings and the hidden info card." },
+    prefs: { name: "Your choices", note: "The drive or folder you picked to scan." },
   };
   let stored = null;
   let update = { state: "idle" };
@@ -772,14 +876,14 @@
     btn.disabled = update.state === "checking" || update.state === "installing";
     const lines = [h("p", { class: "fine" }, v ? `You have Begone ${v}.` : "")];
     if (update.state === "checking") lines.push(h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Checking GitHub for a newer release…"));
-    if (update.state === "current") lines.push(h("p", { class: "ok-line" }, `You’re up to date. ${update.info.latest} is the newest release.`));
+    if (update.state === "current") lines.push(h("p", {}, `You’re up to date. ${update.info.latest} is the newest release.`));
     if (update.state === "failed") lines.push(h("p", { class: "error" }, update.error));
     if (update.state === "available" || update.state === "installing") {
       const i = update.info;
       lines.push(h("div", { class: "update-card" },
-        h("div", { class: "update-head" },
+        h("div", {},
           h("b", {}, `Begone ${i.latest} is out`),
-          i.published ? h("small", {}, ` released ${age(i.published)}`) : null),
+          i.published ? h("span", { class: "muted" }, `, released ${age(i.published)}`) : null),
         i.notes ? h("pre", { class: "notes" }, i.notes) : null,
         update.state === "installing"
           ? h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), update.step || "Starting…")
@@ -792,15 +896,15 @@
     const total = list.reduce((t, x) => t + x.bytes, 0);
     $("data-total").textContent = stored ? `${bytes(total)} in all` : "";
     $("nav-settings").textContent = update.state === "available" ? "Update" : "";
-    $("data-list").replaceChildren(...list.map((x) => h("li", { class: "data-row" },
-      h("span", { class: "label" }, h("b", {}, DATA[x.id] ? DATA[x.id].name : x.id), h("span", { class: "note" }, DATA[x.id] ? DATA[x.id].note : "")),
+    $("data-list").replaceChildren(...list.map((x) => h("li", { class: "entry" },
+      h("span", { class: "label" }, h("b", {}, DATA[x.id] ? DATA[x.id].name : x.id), h("span", { class: "note small" }, DATA[x.id] ? DATA[x.id].note : "")),
       h("span", { class: "size" }, bytes(x.bytes)),
       h("button", { class: "btn btn-sm", type: "button", disabled: x.bytes === 0, onclick: () => clearData(x.id) }, "Clear"))));
 
     // Changes
     $("changes-empty").hidden = changes.length > 0;
-    $("changes").replaceChildren(...changes.slice(0, 50).map((c) => h("li", { class: `change${c.undone ? " undone" : ""}` },
-      h("span", { class: "label" }, h("b", {}, c.text), h("span", { class: "note" }, `${age(c.at)}${c.undone ? ". Undone" : c.undo ? "" : ". Can’t be undone"}`)),
+    $("changes").replaceChildren(...changes.slice(0, 50).map((c) => h("li", { class: `entry${c.undone ? " undone" : ""}` },
+      h("span", { class: "label" }, h("b", {}, c.text), h("span", { class: "note small" }, `${age(c.at)}${c.undone ? ". Undone" : c.undo ? "" : ". Can’t be undone"}`)),
       c.undo && !c.undone ? h("button", { class: "btn btn-sm", type: "button", onclick: () => undoChange(c.id) }, c.undo.label || "Undo") : null)));
   }
   $("upd-check").addEventListener("click", checkUpdate);
@@ -845,18 +949,22 @@
   // CI: a picture of each new screen.
   B.addSnaps(async (snap) => {
     B.show("fetch");
-    for (let i = 0; i < 300 && fetchState.status && fetchState.status.state === "building"; i += 1) await wait(1000);
+    for (let i = 0; i < 300 && (!fetchState.status || fetchState.status.state === "building"); i += 1) await wait(1000);
     $("fetch-q").value = "notepad";
+    fetchState.results = null;
     runSearch();
-    await wait(800);
+    for (let i = 0; i < 100 && !fetchState.results; i += 1) await wait(100);
+    await wait(300);
     logEvent(`fetch ${fetchState.results ? `${fetchState.results.total} hits, ${fetchState.results.apps.length} apps, ${fetchState.results.micros} us` : "no results"}; index ${JSON.stringify(fetchState.status)}`);
     for (let i = 0; i < 15 && fetchState.results && fetchState.results.apps.some((a) => !appIcons.has(a.id)); i += 1) await wait(100);
     logEvent(`fetch icons ${fetchState.results ? fetchState.results.apps.filter((a) => appIcons.get(a.id)).length : 0} of ${fetchState.results ? fetchState.results.apps.length : 0}`);
     await snap("fetch");
     $("fetch-q").value = "begone sample";
+    fetchState.results = null;
     runSearch();
-    await wait(800);
-    logEvent(`fetch types ${[...document.querySelectorAll("#fetch-hits .ft")].map((t) => t.className.replace(/.*ft-/, "")).join(" ")}`);
+    for (let i = 0; i < 100 && !fetchState.results; i += 1) await wait(100);
+    await wait(300);
+    logEvent(`fetch types ${[...new Set((fetchState.results ? fetchState.results.hits : []).filter((x) => !x.dir).map((x) => window.BegoneTypes.extOf(x.name)))].join(" ")}; file icons ${window.BegoneTypes.loaded()}`);
     await snap("fetch-types");
     B.show("memory");
     await wait(2500);
@@ -864,6 +972,8 @@
     await wait(6000);
     logEvent(`memory ${memState.snap ? `${memState.snap.apps.length} apps, ${memState.snap.apps.filter((a) => a.flag).length} flagged, ${memState.snap.apps.filter((a) => a.hog).length} busy, battery ${memState.snap.onBattery}` : "none"}`);
     await snap("memory");
+    memTable.reveal(["g:background"]);
+    logEvent(`memory rows ${memTable.count()}`);
     B.show("startup");
     for (let i = 0; i < 60 && !startupState.items; i += 1) await wait(500);
     logEvent(`startup ${startupState.items ? startupState.items.length : "none"} items`);
@@ -876,7 +986,8 @@
     for (let i = 0; i < 60 && !disks; i += 1) await wait(500);
     logEvent(`usb ${disks ? disks.map((d) => `${d.name} ${d.bus} allowed=${d.allowed}`).join("; ") : "none"}`);
     await snap("pendrives");
-    const vhd = (disks || []).find((d) => d.allowed);
+    // Only ever the build machine's virtual test disk, never a real drive.
+    const vhd = (disks || []).find((d) => d.allowed && d.bus === "File Backed Virtual");
     if (vhd) {
       formatDialog(vhd, true);
       $("fmt-typed").value = "ERASE";

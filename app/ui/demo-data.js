@@ -19,7 +19,7 @@ window.BEGONE_DEMO = (() => {
       action: "Quarantine",
     },
     {
-      id: "a91f0e22c3d1", kind: "UnusedApp", path: "D:\\SteamLibrary\\steamapps\\common\\Hollow Tide",
+      id: "a91f0e22c3d1", kind: "UnusedApp", path: "C:\\Program Files\\Steam\\steamapps\\common\\Hollow Tide",
       size_bytes: 38 * GB, file_count: 9120, confidence: 0.74, owner: "Hollow Tide",
       last_used: now - 438 * day, last_modified: now - 430 * day,
       reason: "You last opened “Hollow Tide” 1 year 2 months ago (from Steam's last-played record). It takes 38.0 GB, including 1.2 GB of its data in AppData and similar folders.",
@@ -131,14 +131,16 @@ window.BEGONE_DEMO = (() => {
     ],
   };
 
-  // Drives and a space tree, for the Space screen.
+  // Drives and a space tree, for the Storage screen.
   const drives = [
     { root: "C:\\", label: "Windows", total: Math.round(243 * GB), free: Math.round(32.1 * GB), removable: false, system: true },
     { root: "D:\\", label: "Data", total: Math.round(931 * GB), free: Math.round(402 * GB), removable: false, system: false },
   ];
 
   // F: a file; D: a folder whose size is what's inside it. Sizes in GB.
-  const F = (n, gb) => ({ n, s: Math.round(gb * GB), f: 1, file: true });
+  // Days since each last changed, made up from its name so it stays the same.
+  const when = (n) => now - ([...n].reduce((a, c) => (a * 31 + c.charCodeAt(0)) % 997, 7) % 420) * day;
+  const F = (n, gb) => ({ n, s: Math.round(gb * GB), f: 1, file: true, m: when(n) });
   function D(n, kids, opts = {}) {
     const k = kids.slice().sort((a, b) => b.s - a.s);
     const l = Math.round((opts.l || 0) * GB);
@@ -148,11 +150,12 @@ window.BEGONE_DEMO = (() => {
       n, k,
       s: k.reduce((a, c) => a + c.s, 0) + l + r,
       f: k.reduce((a, c) => a + c.f, 0) + files,
+      m: Math.max(...k.map((c) => c.m || 0)),
       ...(l ? { l, lc: opts.lc || 120 } : {}),
       ...(r ? { r, rc: opts.rc || 300 } : {}),
     };
   }
-  const leafDir = (n, gb, files) => ({ n, s: Math.round(gb * GB), f: files || Math.round(gb * 900) });
+  const leafDir = (n, gb, files) => ({ n, s: Math.round(gb * GB), f: files || Math.round(gb * 900), m: when(n) });
   const locked = (n) => ({ n, s: 0, f: 0, x: true });
 
   function cTree() {
@@ -249,10 +252,17 @@ window.BEGONE_DEMO_TOOLS = (() => {
   const demoEfficient = new Set();
   const mem = () => {
     const j = () => 0.9 + Math.random() * 0.2;
-    const a = (key, name, path, b, cpu, windows, group, usage, flag, extra = {}) => ({
-      key, name, path, pids: extra.pids || [1000 + key.length], bytes: Math.round(b * MB * j()), cpu: cpu * j(), windows, group, usage, flag, protected: group === "windows", hiddenInfo: false,
+    const a = (key, name, path, b, cpu, windows, group, usage, flag, extra = {}) => {
+      const pids = extra.pids || [1000 + key.length];
+      const size = Math.round(b * MB * j());
+      const parts = pids.map((_, i) => 1 / (i + 1.4));
+      const sum = parts.reduce((x, y) => x + y, 0);
+      return {
+      procs: pids.map((pid, i) => ({ pid: pid + 4000, name: path.split("\\").pop(), bytes: Math.round((size * parts[i]) / sum), cpu: i ? 0 : cpu })),
+      key, name, path, pids: pids.map((p) => p + 4000), bytes: size, cpu: cpu * j(), windows, group, usage, flag, protected: group === "windows", hiddenInfo: false,
       cpuAvg: cpu, hog: extra.hog || null, efficient: demoEfficient.has(key),
-    });
+      };
+    };
     const apps = [
       a("chrome", "Google Chrome", "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", 2140, 3.2, 2, "app", { runs: 900, focusCount: 2000, focusMs: 9e8, lastRun: now - 60 }, null, { pids: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }),
       a("code", "Visual Studio Code", `${home}\\AppData\\Local\\Programs\\Microsoft VS Code\\Code.exe`, 980, 1.1, 1, "app", { runs: 300, focusCount: 500, focusMs: 4e8, lastRun: now - 600 }, null, { pids: [21, 22, 23, 24, 25] }),
@@ -323,6 +333,14 @@ window.BEGONE_DEMO_TOOLS = (() => {
       const hits = files.filter((f) => f.name.toLowerCase().includes(q) && (kind === "all" || f.kind === KIND[kind]));
       return { query, apps: kind === "all" ? apps.filter((a) => a.name.toLowerCase().includes(q)).slice(0, 6) : [], hits, total: hits.length, micros: 2400 + Math.round(Math.random() * 900) };
     },
+    search_inside: async ({ folder, query }) => {
+      const q = query.toLowerCase();
+      const here = files.filter((f) => f.folder === folder)
+        .concat(["Archive", "Shared"].map((n) => ({ name: n, folder, path: `${folder}\\${n}`, dir: true, kind: "folder", size: null, modified: now - 9 * day })))
+        .filter((f) => f.name.toLowerCase().includes(q)).sort((a, b) => b.dir - a.dir);
+      return { query, apps: [], hits: here, total: here.length, micros: 700 };
+    },
+    open_web: async () => { throw new Error("The browser opens from the Begone app on Windows."); },
     open_path: async () => { throw new Error("Files open from the Begone app on Windows."); },
     open_app: async () => { throw new Error("Apps open from the Begone app on Windows."); },
     memory_snapshot: async () => mem(),

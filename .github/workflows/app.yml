@@ -120,6 +120,10 @@ jobs:
           if ($log -notmatch "privacy [^\r\n]*location") { throw "The mic and camera page has no location list." }
           if ($log -notmatch "bar types [^\r\n]*pdf") { throw "The Fetch bar showed no PDF tile for the sample files." }
           if ($log -notmatch "fetch types [^\r\n]*pdf") { throw "The Fetch screen showed no PDF tile for the sample files." }
+          if ($log -notmatch "bar file icons [1-9]") { throw "The Fetch bar got no file icons from Windows." }
+          if ($log -notmatch "bar inside [1-9]") { throw "Looking inside a folder in the Fetch bar listed nothing." }
+          if ($log -notmatch "bar back worked") { throw "The Fetch bar didn't come back out of the folder." }
+          if ($log -notmatch "ui: memory rows [1-9]") { throw "The Memory table has no rows." }
           if ($log -notmatch "ui: wincleanup listed [1-9]") { throw "Windows' clean-up list was empty." }
           foreach ($want in "bar: screen picture bar-pill saved", "ui: space small", "[1-9] busy", "search: saved", "bar: Copilot key hook on", "bar: opened by shortcut", "bar: opened by copilot") {
             if ($log -match $want) { Write-Host "seen: $want" } else { Write-Host "::warning::not seen: $want" }

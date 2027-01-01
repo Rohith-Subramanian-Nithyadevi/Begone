@@ -1,6 +1,7 @@
 // Fetch bar: one glass pill, like a launcher. Type to find files,
 // folders and apps, grouped by kind; Enter opens, Ctrl+Enter shows it in its
-// folder, Tab moves between kinds, Esc puts the bar away.
+// folder, Right looks inside a folder and Left comes back, Tab moves between
+// kinds, Esc puts the bar away.
 "use strict";
 
 (() => {
@@ -20,9 +21,16 @@
   // In a browser (no app), a little sample data so the bar can be looked at.
   const now = Math.floor(Date.now() / 1000);
   const demo = {
-    bar_info: () => ({ shortcut: "Ctrl+Space", onDesktop: true, copilotKey: false, zoom: 1 }),
+    bar_info: () => ({ shortcut: "Ctrl+Space", onDesktop: true, copilotKey: false, zoom: 1, web: { searchOn: true, search: "google", aiOn: true, ai: "chatgpt" } }),
     search_status: () => ({ state: "ready", files: 1204332, live: true }),
+    search_inside: ({ folder, query }) => {
+      const hits = [["Invoices", true], ["Photos from Goa", true], ["Setup.exe", false], ["ticket.pdf", false], ["ubuntu-24.04.iso", false]]
+        .filter(([n]) => n.toLowerCase().includes(query.toLowerCase()))
+        .map(([name, dir]) => ({ name, dir, path: `${folder}\\${name}`, folder, kind: dir ? "folder" : "file", modified: now - 86400 * 2 }));
+      return { query, total: hits.length, micros: 300, apps: [], hits };
+    },
     search_query: ({ query, kind }) => {
+      if (query === "zzz") return { query, total: 0, micros: 900, apps: [], hits: [] };
       const hits = [
         { name: `${query} notes.txt`, path: `C:\\Users\\you\\Documents\\${query} notes.txt`, folder: "C:\\Users\\you\\Documents", dir: false, kind: "document", modified: now - 3600 },
         { name: `${query} plan.docx`, path: `C:\\Users\\you\\Documents\\Work\\${query} plan.docx`, folder: "C:\\Users\\you\\Documents\\Work", dir: false, kind: "document", modified: now - 86400 * 3 },
@@ -56,7 +64,7 @@
   const { extOf, fileTile } = window.BegoneTypes;
 
   const st = {
-    filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
+    inside: [], back: [], filter: null, groups: [], rows: [], sel: 0, seq: 0, present: [], total: 0,
     info: null, status: null, menu: false, shot: false,
     zoom: 1, room: 600, blur: false, mode: "hidden", opens: 0,
   };
@@ -69,6 +77,8 @@
   const foot = $("foot");
   const menu = $("menu");
   const tag = $("tag");
+  const crumb = $("crumb");
+  const HINT = "Fetch a file, folder or app";
 
   function el(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -162,10 +172,42 @@
     const k = st.filter && KIND_BY_KEY[st.filter];
     tag.hidden = !k;
     tag.textContent = k ? k.label : "";
-    q.placeholder = k ? `Fetch ${k.label.toLowerCase()}` : "Fetch a file, folder or app";
+    q.placeholder = k ? `Fetch ${k.label.toLowerCase()}` : HINT;
     if (q.value.trim()) run(); else showBody(false);
     q.focus();
   }
+
+  // ---------- looking inside a folder, and back out
+
+  const here = () => st.inside[st.inside.length - 1];
+  function showInside() {
+    const at = here();
+    const k = st.filter && KIND_BY_KEY[st.filter];
+    crumb.hidden = !at;
+    crumb.textContent = at ? `${st.inside.slice(-2).map((x) => x.name).join(" › ")} ›` : "";
+    tag.hidden = Boolean(at) || !k;
+    q.placeholder = at ? "Filter this folder" : k ? `Fetch ${k.label.toLowerCase()}` : HINT;
+  }
+  async function goInside(row) {
+    st.back.push({ text: q.value, sel: st.sel });
+    st.inside.push({ path: row.path, name: row.name });
+    q.value = "";
+    showInside();
+    await run();
+    q.focus();
+  }
+  async function goOut() {
+    if (!st.inside.length) return;
+    st.inside.pop();
+    const b = st.back.pop() || { text: "", sel: 0 };
+    q.value = b.text;
+    document.body.classList.toggle("typing", q.value.length > 0);
+    showInside();
+    await run();
+    if (q.value === b.text) { st.sel = Math.min(b.sel, Math.max(0, st.rows.length - 1)); mark(); }
+    q.focus();
+  }
+  crumb.addEventListener("click", goOut);
 
   function chipKeys() {
     const keys = [null, ...st.present];
@@ -186,12 +228,22 @@
     const text = q.value.trim();
     const seq = ++st.seq;
     closeMenu(false);
-    if (!text) { st.rows = []; st.groups = []; render(); showBody(false); return null; }
+    const at = here();
+    if (!text && !at) { st.rows = []; st.groups = []; render(); showBody(false); return null; }
     const k = st.filter && KIND_BY_KEY[st.filter];
     const kind = (k && k.query) || "all";
     try {
-      const r = await call("search_query", { query: text, kind });
+      const r = at ? await call("search_inside", { folder: at.path, query: text }) : await call("search_query", { query: text, kind });
       if (seq !== st.seq) return null;
+      if (at) {
+        st.groups = r.hits.length ? [{ kind: null, items: r.hits }] : [];
+        st.rows = r.hits;
+        st.total = r.total;
+        st.sel = 0;
+        render();
+        showBody(true);
+        return r;
+      }
       if (kind === "all") {
         const seen = new Set(r.hits.map((h) => h.kind));
         st.present = KINDS.filter((x) => (x.key === "apps" ? r.apps.length > 0 : seen.has(x.hit))).map((x) => x.key);
@@ -221,6 +273,9 @@
         const items = r.hits.filter((h) => h.kind === k.hit).slice(0, k.limit);
         if (items.length) groups.push({ kind: k, items });
       }
+      // Apps first, then the kinds with something opened lately, latest first.
+      const lately = (g) => { const i = g.items[0].app ? -1 : r.hits.findIndex((h) => h.opened && h.kind === g.kind.hit); return i === -1 && !g.items[0].app ? Infinity : i; };
+      groups.sort((a, b) => { const x = lately(a), y = lately(b); return x === y ? 0 : x - y; });
     } else if (f === "apps") {
       groups.push({ kind: KIND_BY_KEY.apps, items: r.apps.slice(0, SHOWN_ONE_KIND).map(app) });
     } else {
@@ -228,6 +283,10 @@
       groups.push({ kind: k, items: r.hits.filter((h) => h.kind === k.hit).slice(0, SHOWN_ONE_KIND) });
     }
     st.groups = groups.filter((g) => g.items.length);
+    // The web and AI rows come last, so they're first when nothing matches.
+    st.local = st.groups.reduce((a, g) => a + g.items.length, 0);
+    const web = f ? [] : window.BegoneWeb.rows(st.info && st.info.web);
+    if (web.length) st.groups.push({ kind: { label: "Web and AI" }, items: web });
     st.rows = st.groups.flatMap((g) => g.items);
     st.total = f === "apps" ? r.apps.length : r.total + (f ? 0 : r.apps.length);
     st.sel = 0;
@@ -277,6 +336,13 @@
   }
 
   function tile(row) {
+    if (row.web) {
+      const t = el("span", { class: "tile fi", "aria-hidden": "true" });
+      t.innerHTML = row.ai
+        ? '<svg viewBox="0 0 16 16"><path d="M2.5 3h11v8h-6l-3 2.5V11h-2z"/></svg>'
+        : '<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c-4 3.5-4 7.5 0 11M8 2.5c4 3.5 4 7.5 0 11"/></svg>';
+      return t;
+    }
     if (row.app) {
       const url = icons.get(row.id);
       const t = el("span", { class: `tile t-app${url ? " has-icon" : ""}`, "aria-hidden": "true", "data-app": row.id });
@@ -289,7 +355,10 @@
 
   function render() {
     const text = q.value.trim();
-    chips.replaceChildren(...chipKeys().map((key) => {
+    const at = here();
+    const kinds = chipKeys();
+    chips.hidden = Boolean(at) || st.menu || kinds.length < 2;
+    chips.replaceChildren(...kinds.map((key) => {
       const k = key && KIND_BY_KEY[key];
       return el("button", {
         type: "button", class: "chip", role: "tab", "aria-selected": String(st.filter === key), tabindex: "-1",
@@ -299,7 +368,7 @@
     let i = 0;
     const nodes = [];
     for (const g of st.groups) {
-      if (!st.filter) nodes.push(el("h3", { class: "grp" }, g.kind.label));
+      if (!st.filter && g.kind) nodes.push(el("h3", { class: "grp" }, g.kind.label));
       for (const row of g.items) {
         const n = i++;
         nodes.push(el("div", {
@@ -310,27 +379,36 @@
         },
         tile(row),
         el("span", { class: "txt" },
-          el("span", { class: "nm" }, ...marked(row.name, text)),
-          el("span", { class: "sub" }, el("bdi", {}, row.app ? appLabel(row.id) : row.folder))),
-        el("span", { class: "when", title: row.opened ? "When you last opened it" : "Last changed" },
-          row.app ? "" : row.opened ? `Opened ${when(row.opened)}` : when(row.modified))));
+          el("span", { class: "nm" }, ...(row.web ? [`${row.label}: “${text}”`] : marked(row.name, text))),
+          el("span", { class: "sub" }, el("bdi", {}, row.web ? "Opens in your browser" : row.app ? appLabel(row.id) : row.folder))),
+        el("span", { class: "when" },
+          row.dir ? el("button", { class: "into", type: "button", tabindex: "-1", onclick: (e) => { e.stopPropagation(); goInside(row); } }, el("kbd", {}, "→"), " look inside") : null,
+          el("span", { class: "date", title: row.opened ? "When you last opened it" : "Last changed" },
+            row.app || row.web ? "" : row.opened ? `Opened ${when(row.opened)}` : when(row.modified)))));
       }
     }
     list.replaceChildren(...nodes);
     fetchIcons();
-    const s = st.status;
+    const loading = st.status && (st.status.state === "building" || st.status.state === "idle");
+    if (loading) untilReady();
     const k = st.filter && KIND_BY_KEY[st.filter];
-    if (!st.rows.length) {
-      foot.replaceChildren(s && s.state === "building"
-        ? "Still reading your drives. Results show up as each one is read."
+    if (at) {
+      foot.replaceChildren(st.rows.length
+        ? `${st.total > st.rows.length ? `The first ${st.rows.length} of ${st.total.toLocaleString()}. Type to narrow it down.` : "Enter opens."} ← goes back.`
+        : `${text ? `Nothing called “${text}” in ${at.name}.` : `${at.name} is empty.`} ← goes back.`);
+    } else if (st.rows.length && !st.local && !loading) {
+      foot.textContent = "Nothing on this PC matches. Your text is sent only when you press Enter.";
+    } else if (!st.rows.length) {
+      foot.replaceChildren(loading
+        ? "Loading your files. Results will show here by themselves."
         : k ? `No ${k.label.toLowerCase()} called “${text}”. Try All, or fewer letters.`
           : `Nothing called “${text}”. Try fewer letters, or another part of the name.`);
-    } else if (s && s.state === "building") {
-      foot.textContent = "Still reading your drives, so more may turn up.";
+    } else if (loading) {
+      foot.textContent = "Loading your files, so more will turn up.";
     } else {
       foot.replaceChildren(
-        "Enter opens. Ctrl+Enter shows it in its folder. Drag one into any app to share it. ",
-        ...(st.total > st.rows.length ? [el("button", { type: "button", onclick: () => call("bar_open_main", { view: "fetch" }) }, `See all ${st.total.toLocaleString()} in Begone`)] : []));
+        "Enter opens. Ctrl+Enter shows it in its folder. → looks inside a folder. ",
+        ...(st.total > st.local ? [el("button", { type: "button", onclick: () => call("bar_open_main", { view: "fetch" }) }, `See all ${st.total.toLocaleString()} in Begone`)] : []));
     }
   }
 
@@ -365,7 +443,10 @@
 
   async function openRow(row, inFolder) {
     try {
-      if (row.app) await call("open_app", { id: row.id });
+      if (row.web) {
+        const note = await window.BegoneWeb.open(call, row, q.value.trim());
+        if (note) { foot.textContent = note; await wait(1200); }
+      } else if (row.app) await call("open_app", { id: row.id });
       else if (inFolder) await call("show_in_explorer", { path: row.path });
       else await call("open_path", { path: row.path });
       putAway(true);
@@ -379,6 +460,9 @@
     document.body.classList.remove("typing");
     st.rows = [];
     st.groups = [];
+    st.inside = [];
+    st.back = [];
+    showInside();
     render();
   }
 
@@ -399,6 +483,10 @@
     if (e.key === "ArrowDown") { e.preventDefault(); st.sel = Math.min(st.rows.length - 1, st.sel + 1); mark(); }
     else if (e.key === "ArrowUp") { e.preventDefault(); st.sel = Math.max(0, st.sel - 1); mark(); }
     else if (e.key === "Enter") { e.preventDefault(); const row = st.rows[st.sel]; if (row) openRow(row, e.ctrlKey); }
+    else if (e.key === "ArrowRight" && !e.shiftKey && !e.ctrlKey && !e.altKey && st.rows[st.sel] && st.rows[st.sel].dir
+      && q.selectionStart === q.value.length && q.selectionEnd === q.value.length) { e.preventDefault(); goInside(st.rows[st.sel]); }
+    else if (st.inside.length && ((e.key === "ArrowLeft" && q.selectionStart === 0 && q.selectionEnd === 0) || (e.key === "Backspace" && !q.value))) { e.preventDefault(); goOut(); }
+    else if (e.key === "Tab" && st.inside.length) e.preventDefault();
     else if (e.key === "Tab" && !body.hidden && !st.menu) {
       e.preventDefault();
       const keys = chipKeys();
@@ -409,6 +497,7 @@
     else if (e.key === "Escape") {
       e.preventDefault();
       if (st.menu) closeMenu(true);
+      else if (st.inside.length) goOut();
       else if (q.value) { clearQuery(); run(); }
       else if (st.filter) setFilter(null);
       else putAway(false);
@@ -439,7 +528,7 @@
     if (!st.menu) return;
     st.menu = false;
     menu.hidden = true;
-    chips.hidden = false;
+    chips.hidden = st.inside.length > 0;
     list.hidden = false;
     foot.hidden = false;
     if (refit) { if (!st.rows.length) showBody(false); else fit(); q.focus(); }
@@ -540,8 +629,7 @@
     if (st.mode === "pop") {
       clearQuery();
       st.filter = null;
-      tag.hidden = true;
-      q.placeholder = "Fetch a file, folder or app";
+      showInside();
     }
     showBody(false);
   }
@@ -596,8 +684,22 @@
   });
   window.addEventListener("focus", () => {
     q.focus();
-    if (q.value.trim() && body.hidden) run();
+    if ((q.value.trim() || here()) && body.hidden) run();
   });
+
+  // Typed before the saved list was ready: the results come by themselves.
+  let waiting = false;
+  async function untilReady() {
+    if (waiting) return;
+    waiting = true;
+    while (!document.hidden && q.value.trim()) {
+      await wait(150);
+      st.status = await call("search_status").catch(() => null);
+      if (!st.status || st.status.state !== "building") break;
+    }
+    waiting = false;
+    if (q.value.trim() && !body.hidden) run();
+  }
 
   async function refresh() {
     try {
@@ -630,10 +732,24 @@
     await wait(500); // the picture is taken a moment after the call returns
     q.value = "begone sample";
     await run();
+    log(`bar file icons ${window.BegoneTypes.loaded()}`);
     log(`bar types ${[...new Set(st.rows.filter((x) => !x.app && !x.dir).map((x) => extOf(x.name)))].join(" ")}`);
     await wait(500);
     await call("capture", { name: "bar-types" }).catch(() => {});
     await wait(500);
+    // Look inside a folder, and come back.
+    q.value = "windows";
+    await run();
+    const folder = st.rows.find((x) => x.dir);
+    if (folder) {
+      await goInside(folder);
+      log(`bar inside ${st.rows.length} of ${folder.name}`);
+      await wait(400);
+      await call("capture", { name: "bar-inside" }).catch(() => {});
+      await wait(500);
+      await goOut();
+      log(`bar back ${st.inside.length === 0 && q.value === "windows" ? "worked" : "failed"}`);
+    }
     q.value = "notepad";
     await run();
     await wait(300);
