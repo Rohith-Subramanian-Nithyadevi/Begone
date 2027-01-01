@@ -40,6 +40,11 @@
     "publisher": "Rohith Subramanian Nithyadevi",
     "copyright": "Copyright (c) 2026 Rohith Subramanian Nithyadevi. MIT License.",
     "license": "MIT",
-    "homepage": "https://begone.vercel.app"
+    "homepage": "https://begone.vercel.app",
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer.nsh"
+      }
+    }
   }
 }

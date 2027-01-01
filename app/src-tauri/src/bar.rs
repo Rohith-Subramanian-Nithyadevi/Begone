@@ -76,7 +76,7 @@ impl Default for Prefs {
 pub struct Info {
     #[serde(flatten)]
     pub prefs: Prefs,
-    /// Begone opens when you sign in (a Run entry, or the package's startup task).
+    /// Begone opens when you sign in (a sign-in task, or a Run entry for Store copies).
     pub start_with_windows: bool,
     /// Installed from the MSIX package, so Windows can list it for the Copilot key.
     pub packaged: bool,
@@ -1184,11 +1184,28 @@ const RUN_VALUE: &str = "Begone";
 pub fn start_with_windows() -> bool {
     #[cfg(windows)]
     {
-        use winreg::enums::HKEY_CURRENT_USER;
-        use winreg::RegKey;
         let Ok(exe) = startup_exe() else {
             return false;
         };
+        if !crate::system::packaged() && crate::signin::is_on(&exe) {
+            return true;
+        }
+        in_run_list(&exe)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (RUN_KEY, APPROVED_KEY, RUN_VALUE);
+        false
+    }
+}
+
+/// Begone is in Windows' own list of sign-in apps (Store copies, and copies
+/// from before Begone had a sign-in task), and not turned off there.
+#[cfg(windows)]
+fn in_run_list(exe: &std::path::Path) -> bool {
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
         let run: Option<String> = RegKey::predef(HKEY_CURRENT_USER)
             .open_subkey(RUN_KEY)
             .and_then(|k| k.get_value(RUN_VALUE))
@@ -1205,10 +1222,19 @@ pub fn start_with_windows() -> bool {
             .map(|v| v.bytes.into_owned());
         ours && !approved.is_some_and(|b| b.first().is_some_and(|f| f % 2 == 1))
     }
-    #[cfg(not(windows))]
-    {
-        let _ = (RUN_KEY, APPROVED_KEY, RUN_VALUE);
-        false
+}
+
+/// A copy that starts from the Run list moves to a sign-in task, which
+/// Windows doesn't hold back. Only when it was already set to start.
+#[cfg(windows)]
+pub fn move_to_sign_in_task() {
+    if crate::system::packaged() {
+        return;
+    }
+    let Ok(exe) = startup_exe() else { return };
+    if in_run_list(&exe) {
+        let r = set_start_with_windows(true);
+        crate::log_line(&format!("bar: start at sign-in moved to a task: {r:?}"));
     }
 }
 
@@ -1238,6 +1264,16 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
         let (run, _) = hkcu.create_subkey(RUN_KEY).map_err(|e| e.to_string())?;
         if on {
             let exe = startup_exe()?;
+            if !crate::system::packaged() {
+                match crate::signin::turn_on(&exe) {
+                    Ok(()) => {
+                        // Not twice.
+                        let _ = run.delete_value(RUN_VALUE);
+                        return Ok(());
+                    }
+                    Err(e) => crate::log_line(&format!("bar: no sign-in task ({e})")),
+                }
+            }
             run.set_value(RUN_VALUE, &format!("\"{}\" --background", exe.display()))
                 .map_err(|e| e.to_string())?;
             // Clear a "disabled" mark left by Task Manager, if any.
@@ -1245,6 +1281,9 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
                 let _ = k.delete_value(RUN_VALUE);
             }
         } else {
+            if !crate::system::packaged() {
+                crate::signin::turn_off()?;
+            }
             match run.delete_value(RUN_VALUE) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

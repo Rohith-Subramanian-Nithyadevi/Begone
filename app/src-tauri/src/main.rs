@@ -25,6 +25,7 @@ mod lean;
 mod memory;
 mod privacy;
 mod search;
+mod signin;
 mod space;
 mod startup;
 mod system;
@@ -1508,6 +1509,12 @@ fn main() {
             if let Ok(dir) = app_dir() {
                 search::keep_in(dir);
             }
+            // First of all: the saved list loads while the windows are made.
+            if open_bar || background || bar::keeps_running() {
+                start_index_for_bar();
+            }
+            #[cfg(windows)]
+            std::thread::spawn(bar::move_to_sign_in_task);
             if let Err(e) = tray(app) {
                 log_line(&format!("tray icon failed: {e}"));
             }
@@ -1515,9 +1522,6 @@ fn main() {
             bar::start(&handle);
             if !open_bar && !background {
                 show_main(&handle);
-            }
-            if open_bar || background || bar::keeps_running() {
-                start_index_for_bar();
             }
             if open_bar {
                 bar::summon(&handle, "launch");
