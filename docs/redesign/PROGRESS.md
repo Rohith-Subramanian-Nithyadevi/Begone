@@ -13,5 +13,6 @@ Updated as each piece is finished. "Done" means built and tested; the note says 
 | 7 | Search: web and AI | Done | Off until turned on. Opens the chosen site in the browser; the text goes only on Enter. Answers inside the bar are a later stage. |
 | 8 | Website and privacy page | Done, not published | Same palette, new pictures from example data, privacy page covers web and AI. Goes live together with 0.5.0, because it describes features 0.4.6 doesn't have. |
 | 9 | Full test on Windows | Done | Every screen on the real C: drive, no errors. 51 app tests and 49 scanner tests pass. GitHub built it and opened it on a clean Windows machine: passed. |
+| 10 | Bigger, clearer screens that use the whole window | Done | Larger text, rows and buttons. Overview shows drives, what can be removed and what fills the drive side by side. Icons in the sidebar, shorter wording. Checked from 920 to 1920 pixels wide, dark and light, and on the real C: drive. |
 
 Releasing 0.5.0 and the Store update wait for Rohith's go-ahead.

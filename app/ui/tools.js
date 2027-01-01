@@ -153,7 +153,7 @@
         : s.method === "fileTable"
           ? `Read ${drives} from the drive’s file table in ${secs.toFixed(1)} s.`
           : `Listed ${drives} folder by folder in ${secs.toFixed(0)} s.`;
-      parts.push(h("span", {}, `${count(s.files)} files and ${plural(s.apps, "app")}. ${how} ${s.live ? "New, renamed and deleted files show up as they happen." : ""}`));
+      parts.push(h("span", { title: how }, `Searching ${count(s.files)} files and ${plural(s.apps, "app")}${s.live ? ", kept up to date" : ""}.`));
       if (s.checking) parts.push(h("span", { class: "fetch-checking" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Checking for changes made while Begone was closed. Search away meanwhile."));
       parts.push(h("button", { class: "link", type: "button", onclick: () => startIndex(true) }, "Rebuild"));
     } else if (s.state === "failed") {
@@ -163,7 +163,7 @@
     box.replaceChildren(...parts);
     if (s.method === "folders" && !(B.state.info && B.state.info.elevated)) {
       box.append(h("span", { class: "fetch-admin" },
-        "With administrator rights, Fetch reads a whole drive in seconds and, after a restart, catches up on what changed in a moment instead of listing every folder again. ",
+        "With administrator rights, Fetch catches up on new files faster. ",
         h("button", { class: "link", type: "button", onclick: B.restartAsAdmin }, "Restart as administrator")));
     }
   }
@@ -382,15 +382,15 @@
     label: "Apps by memory",
     sort: { key: "bytes", dir: -1 },
     columns: [
-      { key: "name", label: "Name", width: "minmax(190px, 1fr)", value: (i) => i.name, cell: (i) => h("span", { title: i.path || "" }, isProc(i) ? `${i.name} (${i.pid})` : i.name) },
-      { key: "bytes", label: "Memory", width: "88px", num: true, value: (i) => i.bytes, cell: (i) => bytes(i.bytes) },
-      { key: "share", label: "Share", width: "minmax(100px, 180px)", value: (i) => i.bytes, cell: (i) => {
+      { key: "name", label: "Name", width: "minmax(var(--w-name), 1.3fr)", value: (i) => i.name, cell: (i) => h("span", { title: i.path || "" }, isProc(i) ? `${i.name} (${i.pid})` : i.name) },
+      { key: "bytes", label: "Memory", width: "var(--w-num)", num: true, value: (i) => i.bytes, cell: (i) => bytes(i.bytes) },
+      { key: "share", label: "Share", width: "minmax(var(--w-share), 1fr)", value: (i) => i.bytes, cell: (i) => {
         const p = Math.min(100, (100 * i.bytes) / Math.max(1, inUse()));
         return h("span", { class: "share" }, h("i", { style: `width:${p.toFixed(1)}%` }), h("span", {}, `${p < 10 ? p.toFixed(1) : Math.round(p)}%`));
       } },
-      { key: "cpu", label: "Processor", width: "90px", num: true, value: (i) => i.cpu, cell: (i) => (i.cpu >= 0.1 ? `${i.cpu.toFixed(1)}%` : h("span", { class: "dim" }, "0%")) },
-      { key: "n", label: "Processes", width: "90px", num: true, value: (i) => (i.top ? i.n : isProc(i) ? 0 : i.pids.length), cell: (i) => (isProc(i) ? "" : count(i.top ? i.n : i.pids.length)) },
-      { key: "note", label: "Last opened", width: "minmax(140px, 240px)", value: (i) => (i.usage && i.usage.lastRun) || 0, cell: memNote },
+      { key: "cpu", label: "Processor", width: "var(--w-num)", num: true, value: (i) => i.cpu, cell: (i) => (i.cpu >= 0.1 ? `${i.cpu.toFixed(1)}%` : h("span", { class: "dim" }, "0%")) },
+      { key: "n", label: "Processes", width: "var(--w-num)", num: true, value: (i) => (i.top ? i.n : isProc(i) ? 0 : i.pids.length), cell: (i) => (isProc(i) ? "" : count(i.top ? i.n : i.pids.length)) },
+      { key: "note", label: "Last opened", width: "minmax(110px, 1fr)", value: (i) => (i.usage && i.usage.lastRun) || 0, cell: memNote },
     ],
     roots: memRoots,
     id: (i) => (i.top ? `g:${i.top.key}` : isProc(i) ? `p:${i.pid}` : `a:${i.key}`),
@@ -431,7 +431,7 @@
     const i = memState.snap && memTable.current();
     const text = [];
     const acts = [];
-    if (!i) text.push(h("p", { class: "muted" }, "Pick an app to see more about it or end it. Right opens an app to show its processes."));
+    if (!i) text.push(h("p", { class: "muted" }, "Click an app to see more about it or end it. Double-click to show its processes."));
     else if (i.top) text.push(h("b", {}, i.name), h("p", { class: "muted" }, i.top.note));
     else {
       const a = isProc(i) ? memState.snap.apps.find((x) => x.pids.includes(i.pid)) : i;
@@ -579,15 +579,16 @@
         return h("li", { class: `entry sw${i.enabled ? "" : " off"}` },
           toggle(i.enabled, `${i.name} starts at sign-in`, (v) => setStartup(i, v), !i.canChange,
             !i.canChange ? (i.kind === "policy" ? "Set by a policy" : "Needs administrator rights") : null),
+          fileTile({ name: "app.exe", path: i.exe || null, dir: false }),
           h("span", { class: "label" },
-            h("span", { class: "title" }, h("b", {}, i.name),
-              i.missing ? h("span", { class: "tag warn" }, "Program is gone") : null,
-              r ? h("span", { class: "tag" }, `Running, ${bytes(r.bytes)}`) : null),
-            h("span", { class: "real", title: i.command }, `${startWhere(i)}${i.allUsers && !/everyone/i.test(i.location) ? ", for everyone" : ""}. ${i.command}`)));
+            h("b", {}, i.name),
+            i.missing ? h("span", { class: "note why" }, "Program is gone") : r ? h("span", { class: "note" }, `Running, ${bytes(r.bytes)}`) : null),
+          h("span", { class: "from muted" }, `${startWhere(i)}${i.allUsers && !/everyone/i.test(i.location) ? ", for everyone" : ""}`),
+          h("span", { class: "real", title: i.command }, i.command));
       }))) : null;
     $("startup-groups").replaceChildren(...[
-      section("In Windows’ Startup settings", "You can also see these in Settings > Apps > Startup.", items.filter((i) => i.inSettings)),
-      section("Not listed there", "Scheduled tasks, services and other places programs add themselves.", hidden),
+      section("Shown in Windows Settings", "You can also see these in Settings > Apps > Startup.", items.filter((i) => i.inSettings)),
+      section("Not shown in Windows Settings", "Scheduled tasks, services and other places programs add themselves.", hidden),
     ].filter(Boolean));
     empty.hidden = items.length > 0;
     if (!items.length) empty.replaceChildren(h("p", { class: "empty-title" }, "Nothing starts when you sign in."));
@@ -655,21 +656,25 @@
       const used = (a) => a.inUse ? h("span", { class: "tag live" }, "Using it now") : h("span", { class: "note" }, a.lastStart ? `Last used ${age(a.lastStart)}` : "Allowed, not used yet");
       return h("section", { class: `device${d.allowed && !d.machineBlocked ? "" : " off"}` },
         h("div", { class: "device-head" },
-          h("h2", {}, d.name),
+          h("h2", {}, `Let apps use your ${what}`),
           d.machineBlocked ? h("span", { class: "tag" }, "Off for this whole PC") :
             toggle(d.allowed, `Let apps use your ${what}`, (v) => setAccess(d, "device", v))),
         d.machineBlocked ? h("p", { class: "fine" }, `An administrator or a policy turned the ${what} off for everyone. Change it in Windows Settings > Privacy & security.`) : null,
-        store.length ? h("h3", {}, "Microsoft Store apps") : null,
+        h("div", { class: "halves" }, h("div", {},
+        h("h3", {}, "Microsoft Store apps"),
+        h("p", { class: "fine" }, store.length ? "Turn any of these off by itself." : `No Store app has used your ${what}.`),
         store.length ? h("ul", { class: "rows" }, ...store.map((a) => h("li", { class: "entry acc" },
           h("span", { class: "label" }, h("b", {}, a.name), used(a)),
-          toggle(a.allowed, `${a.name} can use your ${what}`, (v) => setAccess(d, a.id, v, a.name), !d.allowed)))) : null,
+          toggle(a.allowed, `${a.name} can use your ${what}`, (v) => setAccess(d, a.id, v, a.name), !d.allowed)))) : null),
+        h("div", {},
         h("div", { class: "device-head" },
           h("h3", {}, "Desktop apps"),
           toggle(d.desktopAllowed, `Let desktop apps use your ${what}`, (v) => setAccess(d, "desktop", v, "desktop apps"), !d.allowed)),
         h("p", { class: "fine" }, "Windows lets you turn desktop apps on or off only all together. Begone shows which ones used it."),
-        desk.length ? h("ul", { class: "rows" }, ...desk.map((a) => h("li", { class: "entry acc" },
+        desk.length ? h("ul", { class: "rows" }, ...desk.map((a) => h("li", { class: "entry desk" },
+          fileTile({ name: "app.exe", path: a.path || null, dir: false }),
           h("span", { class: "label" }, h("b", {}, a.name), used(a), a.path ? h("span", { class: "real" }, a.path) : null)))) :
-          h("p", { class: "fine" }, `No desktop app has used your ${what}.`));
+          h("p", { class: "fine" }, `No desktop app has used your ${what}.`))));
     }));
   }
 

@@ -130,8 +130,8 @@
     { key: "cache", name: "Caches", note: "Data apps and games build again by themselves when needed." },
     { key: "logs", name: "Logs and crash reports", note: "Only read when something goes wrong." },
     { key: "temp", name: "Temporary files", note: "Left behind by installers and programs." },
-    { key: "unused", name: "Apps you haven’t opened in a while", note: "Remove these with their own uninstaller, so Windows stays in step." },
-    { key: "unknown", name: "Folders Begone can’t explain", note: "No known owner, but something still writes to them. Look before you remove." },
+    { key: "unused", name: "Apps you haven’t opened in a while", note: "Uninstall these through Windows Settings." },
+    { key: "unknown", name: "Folders Begone can’t explain", note: "No known owner. Look before you remove." },
   ];
   function catOf(f) {
     if (f.kind === "Leftover") return "leftover";
@@ -440,24 +440,30 @@
     const t = currentTarget();
     const folder = state.prefs.target === "folder" && state.prefs.folder;
     const pick = (root) => { state.prefs.target = root; savePrefs(); renderTargets(); const on = $("targets").querySelector("input:checked"); if (on) on.focus(); };
+    // Each drive is a tile, as in File Explorer's This PC; the whole tile picks it.
+    const tile = (on, root, name, middle, note) => h("li", {}, h("label", { class: "drive" },
+      h("input", { type: "radio", name: "target", checked: on, onchange: () => pick(root) }),
+      h("b", { class: "cut" }, name), middle, note));
     const rows = state.drives.map((d) => {
-      const used = d.total - d.free;
-      return h("li", {}, h("label", { class: "line line-drive" },
-        h("input", { type: "radio", name: "target", checked: Boolean(!folder && t && t.path === d.root), onchange: () => pick(d.root) }),
-        h("span", { class: "cut" }, driveLabel(d)),
-        h("span", { class: `meter${d.free / d.total < 0.15 ? " tight" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${pct(used, d.total).toFixed(1)}%` })),
-        h("span", { class: "num" }, `${bytes(d.free)} free of ${bytes(d.total)}`)));
+      const tight = d.free / d.total < 0.15;
+      return tile(Boolean(!folder && t && t.path === d.root), d.root, driveLabel(d),
+        h("span", { class: `meter${tight ? " tight" : ""}`, "aria-hidden": "true" }, h("i", { style: `width:${pct(d.total - d.free, d.total).toFixed(1)}%` })),
+        h("span", { class: "num" }, `${bytes(d.free)} free of ${bytes(d.total)}`));
     });
     if (state.prefs.folder) {
-      rows.push(h("li", {}, h("label", { class: "line line-drive" },
-        h("input", { type: "radio", name: "target", checked: Boolean(folder), onchange: () => pick("folder") }),
-        h("span", { class: "cut" }, leaf(state.prefs.folder)),
-        h("span", { class: "cut muted" }, state.prefs.folder),
-        h("span", { class: "num" }, "Just this folder"))));
+      rows.push(tile(Boolean(folder), "folder", leaf(state.prefs.folder),
+        h("span", { class: "cut muted", title: state.prefs.folder }, state.prefs.folder),
+        h("span", { class: "num" }, "Just this folder")));
     }
     $("targets").replaceChildren(...rows);
     $("rights-note").hidden = Boolean(state.info && state.info.elevated);
+    if (!state.busy) $("scan-btn").textContent = t ? `Scan ${t.label}` : "Scan";
   }
+  $("options-btn").addEventListener("click", () => {
+    const open = $("options").hidden;
+    $("options").hidden = !open;
+    $("options-btn").setAttribute("aria-expanded", String(open));
+  });
   $("folder-btn").addEventListener("click", chooseFolder);
 
   async function chooseFolder() {
@@ -526,7 +532,7 @@
     unlisten();
     state.busy = false;
     $("scan-btn").disabled = false;
-    $("scan-btn").textContent = "Scan";
+    renderTargets();
 
     const errors = [space, report].filter((x) => x.status === "rejected").map((x) => x.reason.message);
     if (space.status === "rejected") {
@@ -579,7 +585,7 @@
   function renderOverview() {
     renderTargets();
     const last = state.last;
-    $("last-scan").textContent = last ? `Last scan: ${last.label}, ${age(last.scannedAt)}.` : "Pick what to scan. Scanning only reads; nothing changes until you choose.";
+    $("last-scan").textContent = last ? `${last.label} was last scanned ${age(last.scannedAt)}.` : "Scanning only reads. Nothing changes until you choose.";
     $("results").hidden = !last;
     if (!last) return;
     const s = last.space;
@@ -588,10 +594,8 @@
     const isDrive = s.isDriveRoot && s.driveTotal;
     const used = isDrive ? s.driveTotal - s.driveFree : s.tree.s;
     const segs = GROUPS.map((g) => [g, s.totals[g.key] || 0]).filter(([, b]) => b > 0).sort((a, b) => b[1] - a[1]);
-    $("usage-title").textContent = isDrive
-      ? `${last.label}: ${bytes(used)} used of ${bytes(s.driveTotal)}`
-      : `${last.label}: ${bytes(s.tree.s)} in ${plural(s.tree.f, "file")}`;
-    $("usage-free").textContent = isDrive ? `${bytes(s.driveFree)} free` : "";
+    $("usage-title").textContent = `${bytes(used)} used`;
+    $("usage-sub").textContent = `What fills ${last.label}, scanned ${age(last.scannedAt)}.`;
     // When the folders add up to more than Windows says is used, scale the
     // parts down so they still add up to the whole.
     const whole = Math.max(used, segs.reduce((a, [, b]) => a + b, 0));
@@ -619,6 +623,7 @@
     const list = liveFindings().filter((f) => !heldEntryFor(f.path));
     const cleanList = $("clean-list");
     $("to-cleanup").hidden = !list.length;
+    $("clean-sub").textContent = list.length ? "You choose what goes, and can put it back." : "";
     if (!last.report) {
       $("clean-title").textContent = "What can be removed";
       cleanList.replaceChildren(h("li", { class: "line muted" }, "This scan didn’t look for it. Turn that on in Scan settings and scan again."));
@@ -629,8 +634,8 @@
       $("clean-title").textContent = `${bytes(cleanableBytes(list))} can be removed`;
       cleanList.replaceChildren(...CATS.map((c) => {
         const items = list.filter((f) => catOf(f) === c.key);
-        return items.length ? h("li", {}, h("button", { class: "line line-cat", type: "button", title: c.note, onclick: () => B.storage.showKind(c.key) },
-          h("span", {}, c.name),
+        return items.length ? h("li", {}, h("button", { class: "line line-cat", type: "button", onclick: () => B.storage.showKind(c.key) },
+          h("span", { class: "label" }, h("b", {}, c.name), h("span", { class: "note small" }, c.note)),
           h("span", { class: "size muted" }, plural(items.length, "item")),
           h("span", { class: "size" }, bytes(items.reduce((a, f) => a + f.size_bytes, 0))))) : null;
       }).filter(Boolean));
@@ -835,7 +840,8 @@
     $("held-actions").hidden = !items.length;
     $("held-empty").hidden = items.length > 0;
     $("held-list").replaceChildren(...items.map((e) =>
-      h("li", { class: "entry" },
+      h("li", { class: "entry held" },
+        window.BegoneTypes.fileTile({ name: leaf(e.original), path: e.original, dir: !/\.[a-z0-9]{1,8}$/i.test(e.original) }),
         h("span", { class: "label" },
           h("b", { title: e.original }, leaf(e.original)),
           h("span", { class: "real", title: e.original }, `${e.original}, moved ${age(e.moved_at)}`)),

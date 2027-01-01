@@ -8,7 +8,7 @@
 "use strict";
 
 (() => {
-  const ROW = 30;
+  const ROW = 36; // --row in styles.css
   let made = 0;
 
   // opts:

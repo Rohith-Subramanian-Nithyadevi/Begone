@@ -190,12 +190,12 @@
     label: "Files and folders",
     sort: { key: "size", dir: -1 },
     columns: [
-      { key: "name", label: "Name", width: "minmax(200px, 1.6fr)", value: (n) => n.n, cell: nameCell },
-      { key: "size", label: "Size", width: "82px", num: true, value: (n) => (n.x ? 0 : sizeOf(n)), cell: (n) => (n.x ? "" : bytes(sizeOf(n))) },
-      { key: "share", label: "Share of folder", width: "minmax(92px, 110px)", value: (n) => n.s, cell: (n) => (n.x ? null : share(sizeOf(n), baseOf(n))) },
-      { key: "files", label: "Files", width: "80px", num: true, value: (n) => n.f, cell: (n) => (n.file && !n.small ? "" : n.f ? count(n.f) : "") },
-      { key: "changed", label: "Changed", width: "112px", value: (n) => n.m || 0, cell: (n) => changed(n.m) },
-      { key: "why", label: "Can be removed", width: "minmax(130px, 240px)", value: (n) => { const f = isSum(n) ? null : holder(pathFor(n)); return f ? f.size_bytes : isSum(n) ? 0 : (above.get(norm(pathFor(n))) || { size: 0 }).size; }, cell: canCell },
+      { key: "name", label: "Name", width: "minmax(var(--w-name), 1.5fr)", value: (n) => n.n, cell: nameCell },
+      { key: "size", label: "Size", width: "var(--w-num)", num: true, value: (n) => (n.x ? 0 : sizeOf(n)), cell: (n) => (n.x ? "" : bytes(sizeOf(n))) },
+      { key: "share", label: "Share", width: "minmax(var(--w-share), 0.7fr)", value: (n) => n.s, cell: (n) => (n.x ? null : share(sizeOf(n), baseOf(n))) },
+      { key: "files", label: "Files", width: "var(--w-num)", num: true, value: (n) => n.f, cell: (n) => (n.file && !n.small ? "" : n.f ? count(n.f) : "") },
+      { key: "changed", label: "Changed", width: "var(--w-date)", value: (n) => n.m || 0, cell: (n) => changed(n.m) },
+      { key: "why", label: "Can be removed", width: "minmax(110px, 1fr)", value: (n) => { const f = isSum(n) ? null : holder(pathFor(n)); return f ? f.size_bytes : isSum(n) ? 0 : (above.get(norm(pathFor(n))) || { size: 0 }).size; }, cell: canCell },
     ],
     roots: () => [state.last.space.tree],
     id: idFor,
@@ -284,12 +284,12 @@
     label: "Things that can be removed",
     sort: { key: "size", dir: -1 },
     columns: [
-      { key: "name", label: "Name", width: "minmax(200px, 1.6fr)", value: (i) => i.name, cell: (i) => (i.up ? [h("span", { title: i.path }, i.name), i.over ? h("span", { class: "dim cut", title: i.path }, i.over) : null] : h("span", { title: i.path }, driveName(i.name))) },
-      { key: "size", label: "Size", width: "82px", num: true, value: (i) => i.size, cell: (i) => bytes(i.size) },
-      { key: "share", label: "Share of folder", width: "minmax(92px, 110px)", value: (i) => i.size, cell: (i) => share(i.size, i.up ? i.up.size : can.roots.reduce((a, r) => a + r.size, 0)) },
-      { key: "files", label: "Files", width: "80px", num: true, value: (i) => i.files, cell: (i) => (i.file ? "" : count(i.files)) },
-      { key: "changed", label: "Changed", width: "112px", value: (i) => i.changed, cell: (i) => changed(i.changed) },
-      { key: "why", label: "Why it can go", width: "minmax(130px, 250px)", value: (i) => (i.finding ? why(i.finding) : ""), cell: (i) => (i.finding ? whyCell(i.finding) : null) },
+      { key: "name", label: "Name", width: "minmax(var(--w-name), 1.5fr)", value: (i) => i.name, cell: (i) => (i.up ? [h("span", { title: i.path }, i.name), i.over ? h("span", { class: "dim cut", title: i.path }, i.over) : null] : h("span", { title: i.path }, driveName(i.name))) },
+      { key: "size", label: "Size", width: "var(--w-num)", num: true, value: (i) => i.size, cell: (i) => bytes(i.size) },
+      { key: "share", label: "Share", width: "minmax(var(--w-share), 0.7fr)", value: (i) => i.size, cell: (i) => share(i.size, i.up ? i.up.size : can.roots.reduce((a, r) => a + r.size, 0)) },
+      { key: "files", label: "Files", width: "var(--w-num)", num: true, value: (i) => i.files, cell: (i) => (i.file ? "" : count(i.files)) },
+      { key: "changed", label: "Changed", width: "var(--w-date)", value: (i) => i.changed, cell: (i) => changed(i.changed) },
+      { key: "why", label: "Why it can go", width: "minmax(110px, 1fr)", value: (i) => (i.finding ? why(i.finding) : ""), cell: (i) => (i.finding ? whyCell(i.finding) : null) },
     ],
     roots: () => can.roots,
     id: (i) => norm(i.path),
@@ -350,14 +350,14 @@
       const a = above.get(norm(path));
       if (a) {
         text.push(h("p", {}, `${plural(a.list.length, "thing")} inside can be removed, ${bytes(a.size)}.`));
-        if (ui.tab === "all") acts.push(h("button", { class: "btn btn-sm", type: "button", onclick: () => { setTab("can"); showInCan(a.list[0].path); } }, "Show them"));
+        if (ui.tab === "all") acts.push(h("button", { class: "btn btn-sm", type: "button", onclick: () => { setTab("can"); showInCan(a.list[0].path); } }, "Show what can be removed"));
       }
     }
     if (path) {
       acts.push(h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => B.openExplorer(path) }, "Open in File Explorer"),
         h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => B.copy(path) }, "Copy path"));
     }
-    if (!n) text.push(h("p", { class: "muted" }, "Pick a row to see what it is. Arrow keys move and open folders, Space ticks."));
+    if (!n) text.push(h("p", { class: "muted" }, "Click a row to see what it is. Double-click a folder to open it."));
     box.replaceChildren(h("div", { class: "about-text" }, text), h("div", { class: "about-acts" }, acts));
   }
 
