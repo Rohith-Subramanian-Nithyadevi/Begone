@@ -41,7 +41,7 @@ jobs:
           (Get-Content $conf -Raw) -replace '"version": "[^"]+"', "`"version`": `"$version`"" | Set-Content -NoNewline $conf
           "version=$version" >> $env:GITHUB_OUTPUT
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
 
