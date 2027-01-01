@@ -1070,12 +1070,12 @@ async fn startup_set(id: String, enabled: bool) -> Result<startup::Item, String>
 
 // ---------------------------------------------------------------- Privacy
 
-#[tauri::command]
+#[tauri::command(async)]
 fn privacy_list() -> Vec<privacy::Device> {
     privacy::devices()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn privacy_set(switch: privacy::Switch) -> Result<Vec<privacy::Device>, String> {
     let r = privacy::set(&switch);
     log_line(&format!("privacy: {switch:?}: {}", r.is_ok()));
@@ -1518,17 +1518,24 @@ fn main() {
     }
     let open_bar = args.iter().any(|a| a == "--bar");
     let background = args.iter().any(|a| a == "--background");
-    tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // A test run that only looks, with its own home, works beside the copy
+    // someone is using.
+    let beside = std::env::var("BEGONE_AUTOSCAN").as_deref() == Ok("look")
+        && std::env::var_os("BEGONE_HOME").is_some();
+    if !beside {
         // A second launch reaches the copy that's already running: --bar
         // opens the bar there, anything else shows Begone's window.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if argv.iter().any(|a| a == "--bar") {
                 start_index_for_bar();
                 bar::summon(app, "launch");
             } else if !argv.iter().any(|a| a == "--background") {
                 show_main(app);
             }
-        }))
+        }));
+    }
+    builder
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .setup(move |app| {

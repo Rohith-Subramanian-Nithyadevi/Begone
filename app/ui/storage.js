@@ -1,6 +1,7 @@
 // Begone desktop app: the Storage screen.
 //
-// Three tabs over one scan: every file and folder as a tree, the things that
+// Three tabs over one scan: every file and folder (the path and a bar of the
+// folder you are in, over the list of what's inside it), the things that
 // can be removed (the same tree, cut down to them), and Windows' own clean-up.
 // Ticking a folder ticks everything inside it that can be removed; what's
 // ticked goes to the holding area. Files Begone has no reason to remove can
@@ -16,7 +17,7 @@
   } = B;
   const { fileTile } = window.BegoneTypes;
 
-  const ui = { tab: "all", query: "", kind: "", built: null };
+  const ui = { tab: "all", query: "", kind: "", built: null, at: null }; // at: the folder All files is in
   const selected = state.selected; // finding paths
 
   // ---------- What can be removed, looked up by path
@@ -147,13 +148,13 @@
     if (!q || !state.last) return;
     match = new Map();
     const visit = (n) => {
-      if (lower(n.n).includes(q) && upOf(n)) { match.set(n, "self"); return true; }
+      if (lower(n.n).includes(q)) { match.set(n, "self"); return true; }
       let any = false;
       for (const c of n.k || []) if (visit(c)) any = true;
       if (any) match.set(n, "above");
       return any;
     };
-    visit(state.last.space.tree);
+    for (const c of (ui.at.small ? ui.at.kids : ui.at.k) || []) visit(c);
   }
 
   function kidsAll(n) {
@@ -197,7 +198,8 @@
       { key: "changed", label: "Changed", width: "var(--w-date)", value: (n) => n.m || 0, cell: (n) => changed(n.m) },
       { key: "why", label: "Can be removed", width: "minmax(110px, 1fr)", value: (n) => { const f = isSum(n) ? null : holder(pathFor(n)); return f ? f.size_bytes : isSum(n) ? 0 : (above.get(norm(pathFor(n))) || { size: 0 }).size; }, cell: canCell },
     ],
-    roots: () => [state.last.space.tree],
+    roots: () => inFolder(),
+    enter: (n) => goInto(n),
     id: idFor,
     kids: kidsAll,
     load: (n) => {
@@ -210,7 +212,96 @@
     tick: (n) => (isSum(n) ? null : tickOf(pathFor(n))),
     onTick: (n, on) => setTick(pathFor(n), on),
     onSelect: () => renderAbout(),
-    rowClass: (n) => (n === state.last.space.tree ? "head-row" : ""),
+  });
+
+  // ---------- The folder All files is in: its path, its bar, its list
+
+  const canEnter = (n) => n.small !== "hidden" && !n.x && !(n.file && !n.small) && (n.f > 0 || n.small === "folders" || Boolean(n.k && n.k.length));
+  const nameFor = (n) => (n.small ? n.n : n === state.last.space.tree ? state.last.label : describe(pathFor(n), n).name);
+  const inFolder = () => {
+    const kids = kidsAll(ui.at) || [];
+    return match ? kids.filter((c) => match.has(c)) : kids;
+  };
+
+  // Back to the top after a new scan, or when the folder has gone.
+  function checkAt() {
+    const top = state.last.space.tree;
+    const there = (n) => {
+      if (n === top) return true;
+      const up = n && upOf(n);
+      if (!up) return false;
+      return (n.small || (up.k || []).includes(n) || Boolean(up.all && (up.all.k || []).includes(n))) && there(up);
+    };
+    if (!there(ui.at)) { ui.at = top; all.closeAll(); all.rest(); }
+  }
+
+  let going = 0;
+  // Goes into a folder; false when the row isn't one.
+  function goInto(n) {
+    if (!canEnter(n)) return false;
+    const turn = ++going;
+    const listed = n.small ? n.kids : n.k && n.k.length;
+    const arrive = () => {
+      if (turn !== going) return;
+      ui.at = n;
+      ui.query = "";
+      $("storage-q").value = "";
+      all.rest();
+      render();
+    };
+    if (listed) { arrive(); return true; }
+    $("storage-note").textContent = `Opening ${nameFor(n)}…`;
+    loadAll(n).then(arrive, () => { if (turn === going) renderPlace(); });
+    return true;
+  }
+  const goUp = () => { const up = upOf(ui.at); if (up) goInto(up); };
+
+  function renderPlace() {
+    const n = ui.at;
+    const trail = [];
+    for (let x = n; x; x = upOf(x)) trail.unshift(x);
+    // Real folder names, so it reads like the path in File Explorer.
+    const step = (x) => (x === state.last.space.tree ? state.last.label : x.n);
+    $("storage-up").disabled = trail.length < 2;
+    $("storage-crumbs").replaceChildren(...trail.map((x, i) => h("li", {}, i === trail.length - 1
+      ? h("span", { "aria-current": "page" }, step(x))
+      : h("button", { type: "button", onclick: () => goInto(x) }, step(x)))));
+    $("storage-size").textContent = n.small === "folders" ? bytes(sizeOf(n)) : `${bytes(sizeOf(n))} in ${plural(n.f, "file")}`;
+
+    // The bar: each thing in this folder, as wide as it is big.
+    const kids = (kidsAllPlain(n) || []).filter((c) => !c.x && sizeOf(c) > 0).sort((a, b) => sizeOf(b) - sizeOf(a));
+    const whole = kids.reduce((a, c) => a + sizeOf(c), 0);
+    const big = kids.filter((c, i) => i < 9 && sizeOf(c) > whole / 50);
+    const rest = kids.slice(big.length);
+    const restSize = rest.reduce((a, c) => a + sizeOf(c), 0);
+    const part = (name, size, i, cls, onclick) => h(onclick ? "button" : "span", {
+      class: `part${cls}`, type: onclick ? "button" : null, tabindex: onclick ? "-1" : null, onclick,
+      style: `flex-grow:${Math.max(1, Math.round((size / whole) * 1000))};--n:${Math.max(10, 34 - i * 4)}%`, title: `${name}, ${bytes(size)}`,
+    }, h("span", {}, h("b", {}, name), h("small", {}, bytes(size))));
+    $("storage-bar").replaceChildren(...big.map((c, i) => part(nameFor(c), sizeOf(c), i, c.small === "hidden" ? " hatch" : "", canEnter(c) ? () => goInto(c) : null)),
+      ...(restSize > whole / 400 ? [part(plural(rest.length, "smaller item"), restSize, 9, "", null)] : []));
+    $("storage-bar").hidden = !kids.length;
+
+    const path = n.small ? pathFor(n.of) : pathFor(n);
+    const note = n.small
+      ? `Small ${n.small} in ${path}, listed one by one.`
+      : n === state.last.space.tree || !kids.length ? "" : describe(path, n).note;
+    $("storage-note").textContent = !kids.length ? "This folder is empty." : note || "Click a folder, or its part of the bar, to go inside it.";
+    const f = n.small ? null : holder(path);
+    const a = n.small ? null : above.get(norm(path));
+    const target = f || (a && a.list[0]);
+    $("storage-acts").replaceChildren(...[
+      target ? h("button", { class: "btn btn-sm", type: "button", onclick: () => { setTab("can"); showInCan(target.path); } },
+        f ? "See why this can be removed" : `See the ${bytes(a.size)} that can be removed`) : null,
+      h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => B.openExplorer(path) }, "Open in File Explorer"),
+    ].filter(Boolean));
+  }
+  // What's in a folder whatever the filter says.
+  const kidsAllPlain = (n) => { const was = match; match = null; try { return kidsAll(n); } finally { match = was; } };
+
+  $("storage-up").addEventListener("click", goUp);
+  $("storage-all").addEventListener("keydown", (e) => {
+    if (e.key === "Backspace" || (e.altKey && e.key === "ArrowLeft")) { e.preventDefault(); goUp(); }
   });
 
   function canCell(n) {
@@ -315,6 +406,11 @@
     let path = null;
     let f = null;
     const n = ui.tab === "all" ? state.last && all.current() : canTree.current();
+    // In All files the path and bar already say where you are, so this
+    // appears only for a row that was picked.
+    const was = box.hidden;
+    box.hidden = ui.tab === "all" && !n;
+    if (box.hidden) { box.replaceChildren(); return; }
     if (n && ui.tab === "all") {
       if (n.small) {
         text.push(h("b", {}, n.n), h("p", { class: "muted" }, n.small === "hidden"
@@ -357,8 +453,9 @@
       acts.push(h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => B.openExplorer(path) }, "Open in File Explorer"),
         h("button", { class: "btn btn-sm btn-quiet", type: "button", onclick: () => B.copy(path) }, "Copy path"));
     }
-    if (!n) text.push(h("p", { class: "muted" }, "Click a row to see what it is. Double-click a folder to open it."));
+    if (!n) text.push(h("p", { class: "muted" }, "Click a row to see why it can be removed. Tick the ones you want to remove."));
     box.replaceChildren(h("div", { class: "about-text" }, text), h("div", { class: "about-acts" }, acts));
+    if (was && ui.tab === "all") all.see();
   }
 
   function renderFoot() {
@@ -402,8 +499,8 @@
     renderTabs();
     const s = state.last && state.last.space;
     $("storage-total").textContent = !s ? "" : s.isDriveRoot && s.driveTotal
-      ? `${state.last.label}, ${bytes(s.driveTotal - s.driveFree)} used, ${bytes(s.driveFree)} free`
-      : `${state.last.label}, ${bytes(s.tree.s)}`;
+      ? `${state.last.label}, ${bytes(s.driveTotal - s.driveFree)} used, scanned ${age(state.last.scannedAt)}`
+      : `${state.last.label}, ${bytes(s.tree.s)}, scanned ${age(state.last.scannedAt)}`;
 
     const report = state.last && state.last.report;
     const windows = ui.tab === "windows";
@@ -429,11 +526,11 @@
       }
     }
     if (!empty && ui.tab === "all") {
+      checkAt();
       filterAll();
-      if (!all.count()) all.open(idFor(s.tree));
       if (match && !match.size) {
         empty = [h("p", { class: "empty-title" }, "Nothing matches"),
-          h("p", {}, "This looks through the bigger items listed here. Fetch searches every file on the PC."),
+          h("p", {}, "This looks through the bigger items in this folder. Fetch searches every file on the PC."),
           h("button", { class: "btn", type: "button", onclick: () => B.show("fetch") }, "Open Fetch")];
       }
     }
@@ -445,6 +542,8 @@
     $("storage-all").hidden = ui.tab !== "all" || Boolean(empty);
     $("storage-can").hidden = ui.tab !== "can" || Boolean(empty);
     $("storage-about").hidden = windows || Boolean(empty);
+    $("storage-place").hidden = ui.tab !== "all" || !state.last;
+    if (ui.tab === "all" && state.last) renderPlace();
     $("storage-foot").hidden = windows || !report;
     $("wincleanup").hidden = !windows;
     if (windows) { if (!wc.list && !wc.loading) loadWinCleanup(); else renderWinCleanup(); }
@@ -498,10 +597,7 @@
     ui.query = "";
     $("storage-q").value = "";
     B.show("storage");
-    const chain = [];
-    for (let n = node; n; n = parents.get(n)) chain.unshift(idFor(n));
-    all.reveal(chain);
-    all.focus();
+    goInto(node);
   }
   function showKind(key) {
     ui.tab = "can";
@@ -648,7 +744,7 @@
   // ---------- Shared with Overview, and CI's pictures
 
   B.addView("storage", { render });
-  B.storage = { showNode, showKind, showAll: () => { ui.tab = "all"; B.show("storage"); } };
+  B.storage = { showNode, showKind, showAll: () => { ui.tab = "all"; ui.at = null; B.show("storage"); } };
 
   B.addSnaps(async (snap) => {
     if (!state.last) return;

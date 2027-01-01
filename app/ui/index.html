@@ -109,38 +109,34 @@
         </div>
 
         <div id="results" hidden>
-          <div class="halves">
-            <div class="stack">
-              <section aria-labelledby="clean-title">
-                <div class="answer">
-                  <h2 id="clean-title"></h2>
-                  <p class="muted" id="clean-sub"></p>
-                  <button class="btn btn-primary" id="to-cleanup">Review</button>
-                </div>
-                <ul class="rows" id="clean-list"></ul>
-              </section>
-              <section id="history-box" hidden aria-labelledby="history-title">
-                <h2 id="history-title">Earlier scans</h2>
-                <table class="history-table">
-                  <thead><tr><th scope="col">When</th><th scope="col">Scanned</th><th scope="col">Free then</th><th scope="col">Could be removed</th></tr></thead>
-                  <tbody id="history"></tbody>
-                </table>
-              </section>
+          <div class="halves" id="halves">
+          <section aria-labelledby="clean-title">
+            <div class="answer">
+              <h2 id="clean-title"></h2>
+              <p class="muted" id="clean-sub"></p>
+              <button class="btn btn-primary" id="to-cleanup">Review</button>
             </div>
-            <div class="stack">
-              <section aria-labelledby="usage-title">
-                <div class="answer">
-                  <h2 id="usage-title"></h2>
-                  <p class="muted" id="usage-sub"></p>
-                  <button class="btn" id="to-space">Browse</button>
-                </div>
-                <ul class="rows" id="usage-list"></ul>
-              </section>
-              <section aria-labelledby="big-title">
-                <h2 id="big-title">Biggest folders</h2>
-                <ul class="rows" id="big-list"></ul>
-              </section>
+            <ul class="rows" id="clean-list"></ul>
+          </section>
+          <section aria-labelledby="usage-title">
+            <div class="answer">
+              <h2 id="usage-title"></h2>
+              <p class="muted" id="usage-sub"></p>
+              <button class="btn" id="to-space">Browse</button>
             </div>
+            <ul class="rows" id="usage-list"></ul>
+          </section>
+          <section aria-labelledby="big-title">
+            <h2 id="big-title">Biggest folders</h2>
+            <ul class="rows" id="big-list"></ul>
+          </section>
+          <section id="history-box" hidden aria-labelledby="history-title">
+            <h2 id="history-title">Earlier scans</h2>
+            <table class="history-table">
+              <thead><tr><th scope="col">When</th><th scope="col">Scanned</th><th scope="col">Free then</th><th scope="col">Could be removed</th></tr></thead>
+              <tbody id="history"></tbody>
+            </table>
+          </section>
           </div>
           <section class="section fine small" aria-label="About this scan">
             <p id="scan-facts"></p>
@@ -170,6 +166,18 @@
           <input type="search" id="storage-q" placeholder="Filter by name" aria-label="Filter by name" autocomplete="off" spellcheck="false">
           <select id="storage-kind" aria-label="Kind"></select>
           <button class="btn" id="storage-safe" type="button">Select the safe ones</button>
+          </div>
+        </div>
+        <div class="place" id="storage-place" hidden>
+          <div class="place-row">
+            <button class="btn btn-sm" id="storage-up" type="button">Back</button>
+            <nav aria-label="Folder path"><ol class="crumbs" id="storage-crumbs"></ol></nav>
+            <p class="num" id="storage-size"></p>
+          </div>
+          <div class="parts" id="storage-bar" aria-hidden="true"></div>
+          <div class="place-row">
+            <p class="muted" id="storage-note" aria-live="polite"></p>
+            <div class="place-acts" id="storage-acts"></div>
           </div>
         </div>
         <div id="storage-all"></div>
@@ -246,7 +254,7 @@
       <section class="view" id="view-privacy" hidden aria-labelledby="privacy-title">
         <header class="page-head">
           <h1 id="privacy-title">Privacy</h1>
-          <p class="sub">Apps that have used your microphone, camera or location, from Windows’ own records. Turn access off for any of them, or for everything.</p>
+          <p class="sub">See which apps used your microphone, camera or location, and turn them off.</p>
         </header>
         <div class="devices" id="devices"></div>
       </section>

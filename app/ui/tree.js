@@ -25,6 +25,7 @@
   //   onTick(item, on)
   //   onSelect(item)     the row with the cursor changed
   //   rowClass(item)
+  //   enter(item)        a click or Enter goes into the row instead; true when it did
   window.BegoneTree = function BegoneTree(host, opts) {
     const uid = `tt${++made}`;
     const open = new Set();
@@ -165,7 +166,7 @@
 
     const current = () => { const r = rows.find((x) => x.id === at); return r ? r.item : null; };
 
-    function go(i, quiet) {
+    function go(i, quiet, silent) {
       if (!rows.length) return;
       const n = Math.min(rows.length - 1, Math.max(0, i));
       at = rows[n].id;
@@ -176,7 +177,7 @@
         else if (y + ROW > host.scrollTop + room) host.scrollTop = y + ROW - room;
       }
       paint();
-      if (opts.onSelect) opts.onSelect(rows[n].item);
+      if (opts.onSelect && !silent) opts.onSelect(rows[n].item);
     }
 
     async function setOpen(r, on) {
@@ -221,13 +222,16 @@
       const i = Number(row.dataset.i);
       const r = rows[i];
       if (!r) return;
+      const plain = !e.target.closest(".tt-arrow, .tk");
+      // The second click of a double click would land on the next list.
+      if (opts.enter && plain && (e.detail > 1 || opts.enter(r.item))) return;
       go(i, true);
       if (e.target.closest(".tt-arrow")) setOpen(r, !r.open);
       else if (e.target.closest(".tk")) tick(r);
     });
     canvas.addEventListener("dblclick", (e) => {
       const row = e.target.closest(".tt-row");
-      if (!row || e.target.closest(".tt-arrow, .tk")) return;
+      if (!row || opts.enter || e.target.closest(".tt-arrow, .tk")) return;
       const r = rows[Number(row.dataset.i)];
       if (r) setOpen(r, !r.open);
     });
@@ -247,7 +251,7 @@
         End: () => go(rows.length - 1),
         ArrowRight: () => { if (!r) return; if (r.can && !r.open) setOpen(r, true); else if (r.open && rows[i + 1] && rows[i + 1].level > r.level) go(i + 1); },
         ArrowLeft: () => { if (!r) return; if (r.open && open.has(r.id)) setOpen(r, false); else if (r.parent >= 0) go(r.parent); },
-        Enter: () => { if (r) setOpen(r, !r.open); },
+        Enter: () => { if (r && !(opts.enter && opts.enter(r.item))) setOpen(r, !r.open); },
         " ": () => { if (r) tick(r); },
       }[e.key];
       if (!act) return;
@@ -269,6 +273,8 @@
         const i = rows.findIndex((r) => r.id === ids[ids.length - 1]);
         if (i >= 0) { go(i); host.scrollTop = Math.max(0, i * ROW - host.clientHeight / 3); }
       },
+      // Scroll the cursor back into view after the table changed height.
+      see: () => { const i = rows.findIndex((r) => r.id === at); if (i >= 0) go(i, false, true); },
       rest: () => { at = null; host.scrollTop = 0; },
     };
   };

@@ -2504,6 +2504,23 @@ mod watch {
     }
 }
 
+/// The Start menu entry of a Store app, from its package family name.
+pub fn store_app(family: &str) -> Option<App> {
+    let of = |list: &[App]| {
+        list.iter()
+            .find(|a| {
+                a.id.split_once('!')
+                    .is_some_and(|(f, _)| f.eq_ignore_ascii_case(family))
+            })
+            .cloned()
+    };
+    let list = APPS.read().unwrap();
+    if list.is_empty() {
+        return of(&saved::load_apps());
+    }
+    of(&list)
+}
+
 /// Is this one of the Start menu apps Fetch found?
 pub fn known_app(id: &str) -> bool {
     APPS.read().unwrap().iter().any(|a| a.id == id)

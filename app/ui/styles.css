@@ -174,8 +174,8 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .section { margin-top: 44px; }
 /* Two lists side by side when the window has room for both. */
 .halves { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); gap: 44px 56px; align-items: start; }
-.stack { display: grid; gap: 44px; }
-.stack > * { min-width: 0; }
+.no-history [aria-labelledby="big-title"] { grid-column: 1 / -1; }
+.no-history #big-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(400px, 1fr)); column-gap: 56px; }
 .halves > * { min-width: 0; }
 .halves h2 + .rows, .halves h2 + table { margin-top: 10px; }
 .section > h2, .section-head { margin-bottom: 8px; }
@@ -318,13 +318,39 @@ button.line:focus-visible { outline-offset: -2px; }
 .tk.mixed::after { content: ""; width: 7px; height: 2px; background: var(--on-act); }
 .tk.locked { opacity: 0.55; cursor: default; }
 .tk.none { visibility: hidden; }
-.share { position: relative; display: block; height: 22px; }
-.share i { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--sel); }
+.share { display: grid; grid-template-columns: minmax(0, 1fr) 46px; height: 22px; }
+.share i { border-radius: 2px; background: var(--sel); }
 .at .share i, .tt-row:hover .share i { background: var(--fill); }
-.share span { position: absolute; right: 5px; line-height: 22px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.share span { padding-right: 5px; text-align: right; line-height: 22px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .tt-row.head-row .tt-name { font-weight: 600; }
 .tt-row.gone .tt-name { color: var(--muted); text-decoration: line-through; }
 .tt-row .warn { color: var(--warn); }
+
+/* The folder Storage is in: its path, and a bar of what fills it. */
+.place { display: grid; gap: 10px; padding: 0 30px 10px; }
+.place[hidden] { display: none; }
+.place-row { display: flex; align-items: center; gap: 8px 14px; min-height: 32px; }
+.place-row nav { flex: 1; min-width: 0; }
+.place-row > .muted { flex: 1; min-width: 0; }
+.place-acts { display: flex; gap: 6px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; }
+.crumbs li { display: flex; align-items: center; min-width: 0; }
+.crumbs li + li::before { content: "\\"; padding: 0 4px; color: var(--muted); }
+.crumbs button, .crumbs span { max-width: 260px; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.crumbs button { border: 0; border-radius: var(--r); background: none; color: var(--ink-2); cursor: pointer; }
+.crumbs button:hover { background: var(--hover); color: var(--ink); }
+.crumbs span { font-weight: 600; }
+.parts { display: flex; gap: 2px; height: 60px; border-radius: var(--r); overflow: hidden; }
+.parts[hidden] { display: none; }
+.part { container-type: inline-size; flex: 1 1 0; min-width: 3px; padding: 0; border: 0; background: color-mix(in srgb, var(--ink) var(--n), var(--bg)); color: var(--ink); text-align: left; }
+button.part { cursor: pointer; }
+button.part:hover { background: var(--act); color: var(--on-act); }
+.part.hatch { background: none; box-shadow: inset 0 0 0 1px var(--line-strong); }
+.part > span { display: grid; align-content: center; height: 100%; padding: 0 12px; }
+.part b, .part small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part b { font-weight: 600; }
+.part small { font-size: var(--t1); font-variant-numeric: tabular-nums; }
+@container (max-width: 72px) { .part > span { visibility: hidden; } }
 
 /* What the row with the cursor is, and what can be done with it. */
 .about { display: flex; gap: 24px; height: 132px; padding: 16px 30px; background: var(--panel); overflow-y: auto; }
@@ -444,6 +470,10 @@ mark { background: none; color: inherit; font-weight: 700; }
 .device-head { min-height: 26px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .device h3 { min-height: 26px; font-size: var(--t2); }
 .entry.acc { grid-template-columns: minmax(0, 1fr) auto; }
+.access { padding: 8px; border-radius: var(--r-box); background: var(--panel); }
+.entry.app-row { grid-template-columns: 24px minmax(0, 1.2fr) minmax(0, 1fr) 200px; min-height: 48px; }
+.entry.app-row .end { justify-self: end; }
+.entry .app-glyph { width: 24px; height: 24px; }
 .seg-live { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 
 /* ---------- Pen drives ---------- */
@@ -521,7 +551,7 @@ mark { background: none; color: inherit; font-weight: 700; }
   .fetch-kinds button { padding-inline: 9px; font-size: var(--t1); }
   .app { grid-template-columns: 208px minmax(0, 1fr); }
   .view { padding-inline: 28px; }
-  .full-head, .full-tools, .full-foot, .about, .wc { padding-inline: 20px; }
+  .full-head, .full-tools, .full-foot, .about, .wc, .place { padding-inline: 20px; }
   .tt { padding-inline: 10px; }
   .panel { grid-template-columns: minmax(0, 1fr); }
   .panel > .rows, .panel-body > .rows { margin-top: 0; }
@@ -537,6 +567,9 @@ mark { background: none; color: inherit; font-weight: 700; }
 @media (max-height: 700px) {
   .about { height: 104px; padding-block: 10px; }
   .full-head { padding-top: 16px; }
+  .parts { height: 40px; }
+  .part small { display: none; }
+  .place { gap: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }

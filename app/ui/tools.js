@@ -101,7 +101,7 @@
     let got = {};
     try { got = (await call("app_icons", { ids: want })) || {}; } catch { /* letters stay */ }
     for (const id of want) { askingIcons.delete(id); appIcons.set(id, got[id] || null); }
-    for (const g of document.querySelectorAll("#fetch-apps .app-glyph[data-app]")) {
+    for (const g of document.querySelectorAll("#fetch-apps .app-glyph[data-app], #devices .app-glyph[data-app]")) {
       const url = appIcons.get(g.dataset.app);
       if (url && !g.classList.contains("has-icon")) {
         g.replaceChildren(h("img", { alt: "", draggable: "false", src: url }));
@@ -630,6 +630,18 @@
 
   // One device at a time: a bar across the top picks microphone, camera or location.
   let privacyTab = null;
+  // A program that updates into a new folder is listed once per version:
+  // show it once, with its latest use.
+  function onePerApp(apps) {
+    const seen = new Set();
+    return apps.filter((a) => {
+      if (!a.desktop) return true;
+      const key = a.name.toLowerCase();
+      if (seen.has(key) || (a.gone && apps.some((x) => !x.gone && x.desktop && x.name.toLowerCase() === key))) return false;
+      seen.add(key);
+      return true;
+    });
+  }
   function renderPrivacy() {
     const box = $("devices");
     if (!devices) { box.replaceChildren(h("p", { class: "loading-line" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Reading Windows’ records…")); return; }
@@ -646,35 +658,39 @@
       },
       inUse ? h("span", { class: "seg-live", title: "In use now" }) : null,
       h("span", {}, d.name),
-      h("small", {}, d.machineBlocked || !d.allowed ? "Off" : String(d.apps.length)));
+      h("small", {}, d.machineBlocked || !d.allowed ? "Off" : String(onePerApp(d.apps).length)));
     }));
     box.replaceChildren(bar, ...devices.filter((d) => d.id === privacyTab).map((d) => {
       const what = deviceWord(d);
       const apps = [...d.apps].sort((a, b) => (b.inUse - a.inUse) || ((b.lastStart || 0) - (a.lastStart || 0)));
-      const store = apps.filter((a) => !a.desktop);
-      const desk = apps.filter((a) => a.desktop);
-      const used = (a) => a.inUse ? h("span", { class: "tag live" }, "Using it now") : h("span", { class: "note" }, a.lastStart ? `Last used ${age(a.lastStart)}` : "Allowed, not used yet");
-      return h("section", { class: `device${d.allowed && !d.machineBlocked ? "" : " off"}` },
-        h("div", { class: "device-head" },
-          h("h2", {}, `Let apps use your ${what}`),
-          d.machineBlocked ? h("span", { class: "tag" }, "Off for this whole PC") :
-            toggle(d.allowed, `Let apps use your ${what}`, (v) => setAccess(d, "device", v))),
-        d.machineBlocked ? h("p", { class: "fine" }, `An administrator or a policy turned the ${what} off for everyone. Change it in Windows Settings > Privacy & security.`) : null,
-        h("div", { class: "halves" }, h("div", {},
-        h("h3", {}, "Microsoft Store apps"),
-        h("p", { class: "fine" }, store.length ? "Turn any of these off by itself." : `No Store app has used your ${what}.`),
-        store.length ? h("ul", { class: "rows" }, ...store.map((a) => h("li", { class: "entry acc" },
-          h("span", { class: "label" }, h("b", {}, a.name), used(a)),
-          toggle(a.allowed, `${a.name} can use your ${what}`, (v) => setAccess(d, a.id, v, a.name), !d.allowed)))) : null),
-        h("div", {},
-        h("div", { class: "device-head" },
-          h("h3", {}, "Desktop apps"),
-          toggle(d.desktopAllowed, `Let desktop apps use your ${what}`, (v) => setAccess(d, "desktop", v, "desktop apps"), !d.allowed)),
-        h("p", { class: "fine" }, "Windows lets you turn desktop apps on or off only all together. Begone shows which ones used it."),
-        desk.length ? h("ul", { class: "rows" }, ...desk.map((a) => h("li", { class: "entry desk" },
-          fileTile({ name: "app.exe", path: a.path || null, dir: false }),
-          h("span", { class: "label" }, h("b", {}, a.name), used(a), a.path ? h("span", { class: "real" }, a.path) : null)))) :
-          h("p", { class: "fine" }, `No desktop app has used your ${what}.`))));
+      const list = onePerApp(apps);
+      const on = d.allowed && !d.machineBlocked;
+      const desk = list.filter((a) => a.desktop);
+      const names = desk.slice(0, 3).map((a) => a.name);
+      const more = desk.length - names.length;
+      const who = !desk.length ? "Programs you install yourself, not from the Microsoft Store"
+        : more > 0 ? `${names.join(", ")} and ${more} more` : names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+      const row = (a) => h("li", { class: "entry app-row", title: a.path || null },
+        a.desktop || !a.appId ? fileTile({ name: "app.exe", path: a.path || null, dir: false }) : appGlyph({ id: a.appId, name: a.name }),
+        h("span", { class: "label" }, h("b", {}, a.name), a.gone ? h("span", { class: "note" }, "No longer on this PC") : null),
+        a.inUse ? h("span", {}, h("span", { class: "tag live" }, "Using it now")) : h("span", { class: "muted" }, a.lastStart ? `Used ${age(a.lastStart)}` : "Never used it"),
+        a.desktop ? h("span", { class: "muted end" }, a.gone ? "" : d.desktopAllowed && on ? "On with desktop apps" : "Off with desktop apps")
+          : h("span", { class: "end" }, toggle(a.allowed, `${a.name} can use your ${what}`, (v) => setAccess(d, a.id, v, a.name), !on)));
+      const group = (title, rows) => (rows.length ? h("div", {}, h("h3", {}, title), h("ul", { class: "rows" }, ...rows.map(row))) : null);
+      fetchAppIcons(list.filter((a) => a.appId).map((a) => ({ id: a.appId })));
+      return h("section", { class: `device${on ? "" : " off"}` },
+        h("ul", { class: "rows access" },
+          h("li", { class: "entry acc" },
+            h("span", { class: "label" }, h("b", {}, `Let apps use your ${what}`), h("span", { class: "note" }, d.machineBlocked
+              ? `An administrator or a policy turned the ${what} off for everyone. Change it in Windows Settings > Privacy & security.`
+              : "Turn this off and no app can use it.")),
+            d.machineBlocked ? h("span", { class: "tag" }, "Off for this whole PC") : toggle(d.allowed, `Let apps use your ${what}`, (v) => setAccess(d, "device", v))),
+          h("li", { class: "entry acc" },
+            h("span", { class: "label" }, h("b", {}, "Let desktop apps use it"), h("span", { class: "note" }, `${who}. Windows has one switch for all of them.`)),
+            toggle(d.desktopAllowed, `Let desktop apps use your ${what}`, (v) => setAccess(d, "desktop", v, "desktop apps"), !on))),
+        group(`Apps that used your ${what}`, list.filter((a) => a.inUse || a.lastStart)),
+        group("Apps that asked but never used it", list.filter((a) => !a.inUse && !a.lastStart)),
+        list.length ? null : h("p", { class: "fine" }, `No app has used your ${what}.`));
     }));
   }
 

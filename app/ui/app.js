@@ -658,8 +658,9 @@
     $("scan-notes").replaceChildren(...((r && r.notes) || []).map((x) => h("li", {}, x)));
 
     // History
-    const rows = state.history.slice(1);
+    const rows = state.history.slice(1, 7); // as many as there are biggest folders beside it
     $("history-box").hidden = !rows.length;
+    $("halves").classList.toggle("no-history", !rows.length); // the folders then take the whole row
     $("history").replaceChildren(...rows.map((x) => h("tr", {},
       h("td", {}, date(x.at)),
       h("td", {}, `${x.label}, ${bytes(x.size)}`),

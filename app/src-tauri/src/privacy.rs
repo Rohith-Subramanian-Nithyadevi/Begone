@@ -32,6 +32,10 @@ pub struct AppAccess {
     pub id: String,
     pub name: String,
     pub path: Option<String>,
+    /// The app's Start menu id, for its icon (Store apps).
+    pub app_id: Option<String>,
+    /// The program is no longer on this PC (desktop apps).
+    pub gone: bool,
     pub desktop: bool,
     pub allowed: bool,
     pub in_use: bool,
@@ -86,6 +90,125 @@ pub fn display_name(id: &str, desktop: bool) -> String {
     out
 }
 
+/// The name people know an app by: what Start, its package or its own file
+/// calls it, or a readable form of its key. Kept, because reading it opens
+/// the program's file.
+#[cfg(windows)]
+fn known_name(id: &str, desktop: bool) -> (String, Option<String>) {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    static FILES: Mutex<Option<HashMap<String, Option<String>>>> = Mutex::new(None);
+    if !desktop {
+        // Parts of Windows that have no name of their own.
+        let low = id.to_lowercase();
+        if low.starts_with("windows.immersivecontrolpanel_") {
+            return ("Windows Settings".into(), None);
+        }
+        if low.starts_with("microsoftwindows.client.") {
+            return ("Windows itself".into(), None);
+        }
+        if let Some(a) = crate::search::store_app(id) {
+            return (a.name, Some(a.id));
+        }
+    }
+    let mut files = FILES.lock().unwrap();
+    let name = files
+        .get_or_insert_with(HashMap::new)
+        .entry(id.to_string())
+        .or_insert_with(|| {
+            if desktop {
+                file_description(&id.replace('#', "\\"))
+            } else {
+                package_name(id)
+            }
+        })
+        .clone();
+    (name.unwrap_or_else(|| display_name(id, desktop)), None)
+}
+
+/// What a program's file says it is ("Microsoft Edge" for msedge.exe).
+#[cfg(windows)]
+fn file_description(path: &str) -> Option<String> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    let file = HSTRING::from(path);
+    unsafe {
+        let size = GetFileVersionInfoSizeW(&file, None);
+        if size == 0 {
+            return None;
+        }
+        let mut data = vec![0u8; size as usize];
+        GetFileVersionInfoW(&file, None, size, data.as_mut_ptr().cast()).ok()?;
+        let query = |what: &str| -> Option<(*const u16, usize)> {
+            let what = HSTRING::from(what);
+            let mut at = std::ptr::null_mut();
+            let mut len = 0u32;
+            VerQueryValueW(
+                data.as_ptr().cast(),
+                PCWSTR(what.as_ptr()),
+                &mut at,
+                &mut len,
+            )
+            .as_bool()
+            .then_some((at as *const u16, len as usize))
+            .filter(|(p, n)| !p.is_null() && *n > 0)
+        };
+        // The first language the file has text in: two 16-bit numbers.
+        let (lang, bytes) = query("\\VarFileInfo\\Translation")?;
+        if bytes < 4 {
+            return None;
+        }
+        let (l, c) = (lang.read_unaligned(), lang.add(1).read_unaligned());
+        let (text, n) = query(&format!(
+            "\\StringFileInfo\\{l:04x}{c:04x}\\FileDescription"
+        ))?;
+        let text: Vec<u16> = (0..n).map(|i| text.add(i).read_unaligned()).collect();
+        clean_name(&String::from_utf16_lossy(&text))
+    }
+}
+
+/// What a Store package calls itself, for apps that aren't in Start.
+#[cfg(windows)]
+fn package_name(family: &str) -> Option<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    let (name, publisher) = family.rsplit_once('_')?;
+    let list = winreg::RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages")
+        .ok()?;
+    let (first, last) = (
+        format!("{}_", name.to_lowercase()),
+        format!("_{}", publisher.to_lowercase()),
+    );
+    let full = list.enum_keys().flatten().find(|k| {
+        let k = k.to_lowercase();
+        k.starts_with(&first) && k.ends_with(&last)
+    })?;
+    let text: String = list.open_subkey(full).ok()?.get_value("DisplayName").ok()?;
+    if !text.starts_with("@{") {
+        return clean_name(&text);
+    }
+    let mut out = [0u16; 256];
+    unsafe {
+        windows::Win32::UI::Shell::SHLoadIndirectString(
+            &windows::core::HSTRING::from(text),
+            &mut out,
+            None,
+        )
+        .ok()?;
+    }
+    clean_name(&String::from_utf16_lossy(&out))
+}
+
+/// A name without what follows its end, or none when there's nothing to show.
+#[cfg(any(windows, test))]
+fn clean_name(s: &str) -> Option<String> {
+    let s = s.split('\0').next().unwrap_or("").trim();
+    (!s.is_empty() && s.chars().count() <= 60 && !s.starts_with("ms-resource"))
+        .then(|| s.to_string())
+}
+
 pub fn devices() -> Vec<Device> {
     #[allow(unused_mut)]
     let mut out = Vec::new();
@@ -130,10 +253,16 @@ fn read_device(id: &'static str, name: &'static str) -> Device {
         let start = t("LastUsedTimeStart");
         let stop = t("LastUsedTimeStop");
         let raw_stop = key.get_value::<u64, _>("LastUsedTimeStop").unwrap_or(1);
+        let (name, app_id) = known_name(kid, desktop);
+        let path = desktop.then(|| kid.replace('#', "\\"));
         AppAccess {
             id: kid.to_string(),
-            name: display_name(kid, desktop),
-            path: desktop.then(|| kid.replace('#', "\\")),
+            name,
+            app_id,
+            gone: path
+                .as_ref()
+                .is_some_and(|p| !std::path::Path::new(p).exists()),
+            path,
             desktop,
             allowed: value_allows(key.get_value::<String, _>("Value").ok().as_deref()),
             in_use: start.is_some() && raw_stop == 0,
@@ -239,6 +368,25 @@ mod tests {
             display_name("C:#Users#r#AppData#Local#Discord#app-1.0#discord.exe", true),
             "Discord"
         );
+    }
+
+    #[test]
+    fn names_end_where_their_text_does() {
+        assert_eq!(
+            clean_name("Microsoft Edge\0\0junk").as_deref(),
+            Some("Microsoft Edge")
+        );
+        assert_eq!(clean_name("  \0"), None);
+        assert_eq!(clean_name("ms-resource:AppName"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_says_what_it_is() {
+        let dir = std::env::var("SystemRoot").unwrap();
+        let name = file_description(&format!(r"{dir}\explorer.exe"));
+        assert!(name.is_some_and(|n| n.contains("Explorer")));
+        assert_eq!(file_description(r"C:\no such\file.exe"), None);
     }
 
     #[test]
