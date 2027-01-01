@@ -11,9 +11,9 @@ Updated as each piece is finished. "Done" means built and tested; the note says 
 | 5 | Memory as an expandable table | Done | 149 apps on a real PC, grouped, each opening to its processes. |
 | 6 | Search: look inside folders | Done | Right arrow opens, left goes back, in the bar and the window. Tested on the real Downloads folder. |
 | 7 | Search: web and AI | Done | Off until turned on. Opens the chosen site in the browser; the text goes only on Enter. Answers inside the bar are a later stage. |
-| 8 | Website and privacy page | Done, not published | Same palette, new pictures from example data, privacy page covers web and AI. Goes live together with 0.5.0, because it describes features 0.4.6 doesn't have. |
+| 8 | Website and privacy page | Done, published | Same palette, new pictures from example data, privacy page covers web and AI. |
 | 9 | Full test on Windows | Done | Every screen on the real C: drive, no errors. 51 app tests and 49 scanner tests pass. GitHub built it and opened it on a clean Windows machine: passed. |
 | 10 | Bigger, clearer screens that use the whole window | Done | Larger text, rows and buttons. Overview shows drives, what can be removed and what fills the drive side by side. Icons in the sidebar, shorter wording. Checked from 920 to 1920 pixels wide, dark and light, and on the real C: drive. |
 | 11 | Storage bar with the folder below it, one Privacy list | Done | Storage opens with a bar of what fills the drive and its folders underneath; clicking either goes inside, and both change. Back, the path and Backspace go out again. Overview has no empty corner. Privacy is one list with the names Windows uses for each app. |
 
-Releasing 0.5.0 and the Store update wait for Rohith's go-ahead.
+0.5.0 was released on 1 January 2027. The Microsoft Store gets it as an update once the first submission is through.
