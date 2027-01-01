@@ -68,9 +68,9 @@ item for good with `begone discard <id>`.
 
 ## Status
 
-**Desktop app 0.4.5** (scanner 0.2): drive overview, clean-up with a holding area, memory,
-startup apps, mic and camera use, pen drives, and the Fetch search bar with drag-out to
-any app. The scanner reads Prefetch file contents (Windows 10/11 compressed format),
+**Desktop app 0.5.0** (scanner 0.2): drive overview, a Storage screen that opens folder by
+folder, clean-up with a holding area, memory, startup apps, microphone, camera and location
+use, pen drives, and the Fetch search bar with drag-out to any app. The scanner reads Prefetch file contents (Windows 10/11 compressed format),
 Windows activity records, Microsoft Store packages and Epic, GOG and Ubisoft libraries.
 It is still early. Treat its findings as suggestions and read the reasons.
 
