@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Begone: know why every folder on your Windows drive can go</title>
   <meta name="description" content="Begone is a Windows app that works out who made each folder on your drive, says in plain words why it can go, and keeps everything it moves until you decide.">
-  <meta name="theme-color" content="#0a0c0a" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f5efe3" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0c0c0b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#faf8f4" media="(prefers-color-scheme: light)">
   <meta property="og:title" content="Begone">
   <meta property="og:description" content="A Windows storage cleaner that shows its work: who made each folder, why it can go, and how sure it is.">
   <meta property="og:type" content="website">
@@ -16,7 +16,7 @@
   </script>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="preload" href="assets/fonts/poppins-600.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <a class="skip" href="#main">Skip to content</a>
@@ -66,34 +66,12 @@
           <!-- 1. Window Header Bar -->
           <div class="aw-head">
             <div class="aw-head-left">
-              <div class="aw-traffic" aria-hidden="true">
-                <span class="aw-dot aw-dot-close">
-                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
-                    <line x1="1.75" y1="1.75" x2="6.25" y2="6.25"></line>
-                    <line x1="6.25" y1="1.75" x2="1.75" y2="6.25"></line>
-                  </svg>
-                </span>
-                <span class="aw-dot aw-dot-min">
-                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
-                    <line x1="1.5" y1="4" x2="6.5" y2="4"></line>
-                  </svg>
-                </span>
-                <span class="aw-dot aw-dot-max">
-                  <svg viewBox="0 0 8 8" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round">
-                    <line x1="4" y1="1.5" x2="4" y2="6.5"></line>
-                    <line x1="1.5" y1="4" x2="6.5" y2="4"></line>
-                  </svg>
-                </span>
-              </div>
-              <span class="aw-vdiv" aria-hidden="true"></span>
               <span class="aw-title">Begone</span>
-              <span class="aw-sep" aria-hidden="true">&middot;</span>
-              <span class="aw-rust">Built in Rust</span>
             </div>
 
             <div class="aw-head-right">
               <span id="metric-speed" class="aw-telemetry-val">0.14s</span>
-              <button id="rescan-btn" type="button" class="aw-rescan-btn" title="Run live 0.14s Rust rescan">
+              <button id="rescan-btn" type="button" class="aw-rescan-btn" title="Scan the example drive again">
                 <svg id="rescan-icon" class="aw-rescan-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
                   <polyline points="21 3 21 9 15 9"></polyline>
@@ -131,7 +109,7 @@
                   <span class="aw-sep" aria-hidden="true">&middot;</span>
                   <span id="aw-search-latency" class="aw-search-latency"></span>
                 </span>
-                <kbd class="aw-kbd">&#8984;K</kbd>
+                <kbd class="aw-kbd">Ctrl K</kbd>
               </div>
             </div>
           </div>
@@ -180,12 +158,12 @@
                 <polyline points="9 14 4 9 9 4"></polyline>
                 <path d="M20 20v-7a4 4 0 0 0-4-4H4"></path>
               </svg>
-              <span class="aw-hold-label">Safe Hold</span>
+              <span class="aw-hold-label">Holding area</span>
               <span class="aw-sep" aria-hidden="true">&middot;</span>
               <span id="aw-hold-summary" class="aw-hold-summary">0 B &middot; Reversible</span>
               <button id="aw-restore-all" type="button" class="aw-restore-link" hidden>Restore all</button>
             </div>
-            <button id="aw-sweep-all" type="button" class="aw-sweep-btn">Sweep all safe (12.46 GB)</button>
+            <button id="aw-sweep-all" type="button" class="aw-sweep-btn">Move the safe ones (12.46 GB)</button>
           </div>
         </div>
       </div>
@@ -345,6 +323,7 @@
         <div class="fetch-copy">
           <h2 id="fetch-title">Fetch finds any file or app as you type.</h2>
           <p>Press <kbd>Ctrl</kbd> <kbd>Space</kbd>, or the Copilot key on newer keyboards, and a glass bar opens over whatever you’re doing. On a test PC it answered in milliseconds.</p>
+          <p><span class="coming">New in version 0.5, coming soon:</span> press the right arrow on a folder to look inside it, and the left arrow to come back. If what you want isn’t on your PC, pass it to a search engine or an AI site you choose. That’s off until you turn it on, and your text goes only when you press Enter.</p>
           <p class="note">With administrator rights Fetch reads the drive’s own file table and keeps up as files change. Without them it walks your folders and watches for changes.</p>
         </div>
 
@@ -378,23 +357,24 @@
     <section class="section" id="screens" aria-labelledby="screens-title">
       <div class="wrap">
         <h2 id="screens-title">More of your PC, in one place.</h2>
-        <p class="section-lede">Begone grew past storage. Each screen explains what it shows, and every change it makes can be undone from Settings.</p>
+        <p class="section-lede">Begone grew past storage. Each screen explains what it shows, and every change it makes can be undone from Settings. <span class="coming">These pictures show version 0.5, which is coming soon. Today’s download is the version before it.</span></p>
 
         <div class="screens">
           <div class="tabs" role="tablist" aria-label="Screens of the app">
-            <button role="tab" id="t-overview" aria-controls="p-screen" aria-selected="true" data-src="assets/screens/overview.jpg?v=3" data-alt="Overview screen: a bar of the C: drive split into Windows, apps, your files and other folders, then what you could clean up." data-say="Where every gigabyte on a drive goes, what you could clean up, and the biggest folders.">Overview</button>
-            <button role="tab" id="t-fetch" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/fetch.jpg?v=3" data-alt="Fetch screen: a search for notepad listing 45 results found in 34.7 milliseconds." data-say="Search every file and app on your drives. Filter by folders, documents, pictures, music and video, programs or code.">Fetch</button>
-            <button role="tab" id="t-memory" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/memory.jpg?v=3" data-alt="Memory screen: RAM split into open apps, background and Windows, with one background app flagged." data-say="What each app holds in memory, refreshed every two seconds. Apps that sit in the background without you using them get flagged, and busy ones can be slowed with Efficiency mode.">Memory</button>
-            <button role="tab" id="t-startup" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/startup.jpg?v=3" data-alt="Startup screen: items in Windows' Startup settings, and scheduled tasks and services that aren't listed there." data-say="Everything that starts when you sign in, including scheduled tasks and services that Windows’ own Startup list leaves out.">Startup</button>
-            <button role="tab" id="t-mic" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/mic-camera.jpg?v=3" data-alt="Mic, camera and location screen: a bar to pick the device, then the apps that used it, each with a switch." data-say="Which apps have used your microphone, camera or location, from Windows’ own records. Pick one at the top, then turn access off for one app or for everything.">Mic, camera, location</button>
-            <button role="tab" id="t-usb" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/pen-drives.jpg?v=3" data-alt="Pen drives screen: a repair dialog that asks you to type ERASE before wiping the drive." data-say="Format a USB stick or memory card, or repair one Windows can’t open. You type ERASE before anything is wiped.">Pen drives</button>
-            <button role="tab" id="t-settings" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/settings.jpg?v=3" data-alt="Settings screen: Begone's own data with Clear buttons, and the list of changes Begone made." data-say="See and clear what Begone keeps for itself, check for updates, and undo any change it made: apps ended, startup items and mic, camera or location access.">Settings</button>
+            <button role="tab" id="t-overview" aria-controls="p-screen" aria-selected="true" data-src="assets/screens/overview.jpg?v=6" data-alt="Overview screen: how full each drive is, what fills the C: drive, and how much can be removed." data-say="What fills a drive, how much of it can be removed, and where to start.">Overview</button>
+            <button role="tab" id="t-storage" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/storage.jpg?v=6" data-alt="Storage screen: a bar of what fills a folder, with its folders listed below by size and how much of each can be removed." data-say="A bar of what fills the drive, and its folders below. Click one to go inside, see how much can be removed and why, then move it to the holding area.">Storage</button>
+            <button role="tab" id="t-fetch" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/fetch.jpg?v=6" data-alt="Fetch screen: a search for note listing a folder and three files." data-say="Search every file and app on your drives. In 0.5, the right arrow looks inside a folder.">Fetch</button>
+            <button role="tab" id="t-memory" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/memory.jpg?v=6" data-alt="Memory screen: a table of open apps, background apps and Windows, with the memory and processor each one uses." data-say="What each app holds in memory. Open an app to see its processes, and see which background apps are worth closing.">Memory</button>
+            <button role="tab" id="t-startup" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/startup.jpg?v=6" data-alt="Startup screen: items in Windows’ Startup settings, and scheduled tasks and services that aren’t listed there." data-say="Everything that starts when you sign in, including scheduled tasks and services that Windows’ own Startup list leaves out.">Startup</button>
+            <button role="tab" id="t-mic" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/mic-camera.jpg?v=6" data-alt="Privacy screen: microphone, camera and location, then the apps that used each one." data-say="Which apps have used your microphone, camera or location, from Windows’ own records. Turn access off for one app or for everything.">Privacy</button>
+            <button role="tab" id="t-usb" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/pen-drives.jpg?v=6" data-alt="Pen drives screen: a USB stick with Format and Repair, and one Windows can’t read." data-say="Format a USB stick or memory card, or repair one Windows can’t open. You type ERASE before anything is wiped.">Pen drives</button>
+            <button role="tab" id="t-settings" aria-controls="p-screen" aria-selected="false" tabindex="-1" data-src="assets/screens/settings.jpg?v=6" data-alt="Settings screen: the Fetch bar’s key and shortcut, and whether it starts when you sign in." data-say="Choose the shortcut, turn on web and AI search, clear what Begone keeps, and undo any change it made.">Settings</button>
           </div>
           <div class="screen" id="p-screen" role="tabpanel" aria-labelledby="t-overview">
             <div class="frame">
-              <img id="screen-img" src="assets/screens/overview.jpg?v=3" width="1028" height="749" alt="Overview screen: a bar of the C: drive split into Windows, apps, your files and other folders, then what you could clean up." loading="lazy" decoding="async">
+              <img id="screen-img" src="assets/screens/overview.jpg?v=6" width="1028" height="749" alt="Overview screen: how full each drive is, what fills the C: drive, and how much can be removed." loading="lazy" decoding="async">
             </div>
-            <p class="screen-say" id="screen-say">Where every gigabyte on a drive goes, what you could clean up, and the biggest folders.</p>
+            <p class="screen-say" id="screen-say">What fills a drive, how much of it can be removed, and where to start.</p>
           </div>
         </div>
       </div>
@@ -432,7 +412,7 @@
             <a class="dl-btn" id="dl-btn" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/releases/latest/download/Begone-setup.exe">Download for Windows<small id="dl-ver"></small></a>
             <span class="dl-count" id="dl-count" hidden><b id="dl-n"></b> downloads</span>
           </span>
-          <a class="star-btn" id="star-btn" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone" aria-label="Star Begone on GitHub"><span class="star-ic" aria-hidden="true">★</span> Star on GitHub<b class="star-n" id="star-n" hidden></b></a>
+          <a class="star-btn" id="star-btn" href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone" aria-label="Star Begone on GitHub">Star on GitHub<b class="star-n" id="star-n" hidden></b></a>
         </p>
         <p class="get-support">Begone is free, made by one person. If it saved you space, a star on GitHub is the best way to support it: it helps other people find Begone.</p>
         <p class="get-note">The installer adds Begone to the Start menu. If Windows says “Windows protected your PC”, choose <b>More info</b>, then <b>Run anyway</b>. Begone is new, so Windows doesn’t know it yet.</p>
@@ -449,11 +429,11 @@
         <form class="fb" id="fb">
           <fieldset class="stars" id="stars">
             <legend>Your rating</legend>
-            <input type="radio" name="stars" id="s5" value="5"><label for="s5" title="5 stars">★</label>
-            <input type="radio" name="stars" id="s4" value="4"><label for="s4" title="4 stars">★</label>
-            <input type="radio" name="stars" id="s3" value="3"><label for="s3" title="3 stars">★</label>
-            <input type="radio" name="stars" id="s2" value="2"><label for="s2" title="2 stars">★</label>
-            <input type="radio" name="stars" id="s1" value="1"><label for="s1" title="1 star">★</label>
+            <input type="radio" name="stars" id="s5" value="5"><label for="s5" title="5 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+            <input type="radio" name="stars" id="s4" value="4"><label for="s4" title="4 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+            <input type="radio" name="stars" id="s3" value="3"><label for="s3" title="3 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+            <input type="radio" name="stars" id="s2" value="2"><label for="s2" title="2 stars"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
+            <input type="radio" name="stars" id="s1" value="1"><label for="s1" title="1 star"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7-6-3.4-6 3.4 1.3-6.7-5-4.7 6.8-.8z"/></svg></label>
           </fieldset>
           <label class="fb-label" for="fb-text">Your review</label>
           <textarea id="fb-text" rows="5" maxlength="2000" placeholder="What works, what doesn’t, what you’d like next"></textarea>
@@ -483,12 +463,12 @@
       </aside>
       <div class="foot-notes">
       <p>Begone is early software. Read each finding’s reason before you remove it.</p>
-      <p>Folders and files on this page are examples. Screenshots are from a test PC.</p>
+      <p>Folders and files on this page are examples. Screenshots show example data.</p>
       <p>Free and open source under the <a href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone/blob/main/LICENSE">MIT License</a>. <a href="https://github.com/Rohith-Subramanian-Nithyadevi/Begone">Source on GitHub</a>. <a href="/privacy">Privacy</a>.</p>
       </div>
     </div>
   </footer>
 
-  <script src="script.js?v=9" defer></script>
+  <script src="script.js?v=10" defer></script>
 </body>
 </html>

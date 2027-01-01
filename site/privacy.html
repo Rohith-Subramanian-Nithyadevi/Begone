@@ -9,7 +9,7 @@
     try { const t = localStorage.getItem("begone-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
   </script>
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=11">
+  <link rel="stylesheet" href="styles.css?v=12">
 </head>
 <body>
   <header class="top">
@@ -27,7 +27,7 @@
 
   <main id="main" class="wrap doc">
     <h1>Privacy policy</h1>
-    <p class="doc-date">Last updated 18 December 2026</p>
+    <p class="doc-date">Last updated 1 January 2027</p>
 
     <p><strong>Begone collects nothing about you.</strong> It has no account, no analytics, no ads and no tracking. Everything it looks at stays on your PC.</p>
 
@@ -36,7 +36,7 @@
     <ul>
       <li>the names, sizes and dates of files and folders on the drives you scan or search,</li>
       <li>which apps are installed, and Windows' own records of when they were last used (such as Prefetch and launch history),</li>
-      <li>memory use, startup apps, and which apps recently used your microphone or camera, as Windows reports them.</li>
+      <li>memory use, startup apps, and which apps recently used your microphone, camera or location, as Windows reports them.</li>
     </ul>
     <p>Begone doesn't open or read what's inside your documents, photos or other files.</p>
 
@@ -47,6 +47,7 @@
     <ul>
       <li><strong>Update check:</strong> the version downloaded from the website asks GitHub whether there's a newer release, and downloads it only if you choose to update. GitHub sees your IP address, as with any web request. The Microsoft Store version doesn't do this; the Store updates it.</li>
       <li><strong>Feedback and links:</strong> sending feedback, or opening the GitHub page, opens your web browser on GitHub. You see what's sent before you post it, and nothing is sent unless you do.</li>
+      <li><strong>Web and AI search (from version 0.5, off unless you turn it on):</strong> in Settings you can add a row to Fetch that passes what you typed to a search engine or AI site you choose, such as Google or ChatGPT. Your text is sent only when you choose that row and press Enter, and it opens in your own web browser. That site's own privacy policy then applies. Begone never sends your files, file names or search results.</li>
     </ul>
     <p>Nothing else leaves your PC.</p>
 
